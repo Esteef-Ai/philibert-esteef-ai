@@ -31,8 +31,10 @@ from pathlib import Path
 IS_WIN = os.name == "nt"
 _NO_WINDOW = 0x08000000 if IS_WIN else 0
 ENGINE = Path(__file__).resolve().parent / "nd_guitartab_engine.py"
+# resampy 0.4.3+: 0.4.2 imports pkg_resources, which setuptools 81+ no longer has ("does not
+# start: No module named 'pkg_resources'", 2026-11-28)
 PACKAGES = ["numpy==1.26.4", "scipy==1.13.1", "onnxruntime==1.31.1", "librosa==0.11.0", "soundfile==0.14.0",
-            "resampy==0.4.2", "pretty-midi==0.2.11.post0", "mir-eval==0.8.2", "scikit-learn==1.9.1",
+            "resampy==0.4.3", "pretty-midi==0.2.11.post0", "mir-eval==0.8.2", "scikit-learn==1.9.1",
             "typing-extensions"]
 NO_DEPS = ["basic-pitch==0.4.0"]          # its own list pulls in TensorFlow (1.2 GB), which it doesn't need
 AUDIO = {".wav", ".mp3", ".flac", ".ogg"}
@@ -72,7 +74,13 @@ def site_dir(root):
 
 
 def installed(root):
-    return (site_dir(root) / ".philibert-ready").is_file()
+    """Set up with this version's package list. A setup from an older list counts as not set up,
+    so the Set up button installs the changed packages (e.g. resampy 0.4.2 stopped starting)."""
+    try:
+        done = json.loads((site_dir(root) / ".philibert-ready").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return done.get("packages") == packages() + NO_DEPS
 
 
 # --- tunings -------------------------------------------------------------------------------
