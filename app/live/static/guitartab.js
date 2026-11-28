@@ -365,7 +365,9 @@
       h += '<div class="player"><button class="btn" id="prec" type="button">▶ RECORDING</button><button class="btn" id="ptab" type="button" title="Hear the tab itself: a plain plucked string for each note, no effects">▶ PLAY TAB</button>'
         + '<button class="btn" id="pstop" type="button" disabled>■ STOP</button><span class="time" id="ptime">0:00</span>'
         + '<label class="speed">SPEED <input type="range" id="speed" min="50" max="100" step="5" value="' + Math.round(st.speed * 100) + '"><span id="speedv">' + Math.round(st.speed * 100) + '%</span></label>'
-        + '<span class="spacer"></span><button class="btn" id="undo" type="button" disabled>UNDO</button><button class="btn" id="dl" type="button">DOWNLOAD .TXT</button></div>'
+        + '<span class="spacer"></span><button class="btn" id="undo" type="button" disabled>UNDO</button><button class="btn" id="dl" type="button" title="Save the tab as text in Philibert\'s exports folder">SAVE .TXT</button>'
+        + '<button class="btn" id="dlmid" type="button" title="Save it as a MIDI file in Philibert\'s exports folder">SAVE .MID</button>'
+        + '<button class="btn" id="dlopen" type="button" title="Open Philibert\'s exports folder">EXPORTS</button></div>'
         + '<div class="card"><h2>Tab<span class="right"><span class="note" style="font:11px var(--mono);color:var(--faint)">Click a fret to change it · click a dash to add a note · bar numbers jump the player there</span></span></h2><div class="tab" id="tab"></div></div>'
         + '<div class="card ask" id="askcard"></div>';
     } else if (!running) {
@@ -429,7 +431,9 @@
       if (st.play && st.play.mode === "tab") { var from = st.play.tick(); stop(); playTab(from); }
     };
     $("undo").onclick = undo;
-    $("dl").onclick = download;
+    $("dl").onclick = function () { saveExport("txt"); };
+    $("dlmid").onclick = function () { saveExport("mid"); };
+    $("dlopen").onclick = function () { api("exports_open").then(function (d) { if (!d.ok) toast(d.msg); }); };
   }
 
   /* ================= tempo ================= */
@@ -1154,6 +1158,84 @@
     a.download = (st.item.name || "tab").replace(/[\\/:*?"<>|]+/g, "_") + ".tab.txt";
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  }
+
+
+  /* ================= saving: .txt and .mid into Philibert's exports folder ================= */
+  // MIDI: one track, each string on its own channel (bends and slides bend only that string),
+  // a steel-string guitar sound, the tab's tempo and time signature. Pitch-bend range is set to
+  // 12 semitones so a slide of up to an octave fits.
+  function midiBytes(tab) {
+    var PPQ = 480, k = PPQ / tab.tpb, ev = [], S = tab.tuning.length, RANGE = 12;
+    function vlq(n) { var b = [n & 0x7f]; while ((n >>= 7)) b.unshift((n & 0x7f) | 0x80); return b; }
+    function bend(t, ch, semis, order) {
+      var v = Math.max(0, Math.min(16383, Math.round(8192 + semis / RANGE * 8191)));
+      ev.push({ t: t, o: order, b: [0xE0 | ch, v & 0x7f, v >> 7] });
+    }
+    var chOf = function (s) { var c = S - 1 - s; return c >= 9 ? c + 1 : c; };   // string 1 = channel 1; never the drum channel
+    var name = (st.item && st.item.name) || "Tab";
+    var nb = Array.from(new TextEncoder().encode(name)).slice(0, 120);
+    ev.push({ t: 0, o: 0, b: [0xFF, 0x03].concat(vlq(nb.length), nb) });
+    var us = Math.round(60000000 / (tab.bpm || 120));
+    ev.push({ t: 0, o: 0, b: [0xFF, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255] });
+    var den = { 2: 1, 4: 2, 8: 3 }[tab.time[1]] || 2;
+    ev.push({ t: 0, o: 0, b: [0xFF, 0x58, 4, tab.time[0], den, 24, 8] });
+    for (var s = 0; s < S; s++) {
+      var ch = chOf(s);
+      ev.push({ t: 0, o: 1, b: [0xC0 | ch, 25] });                                   // Acoustic Guitar (steel)
+      ev.push({ t: 0, o: 1, b: [0xB0 | ch, 101, 0] }, { t: 0, o: 1, b: [0xB0 | ch, 100, 0] },
+              { t: 0, o: 1, b: [0xB0 | ch, 6, RANGE] }, { t: 0, o: 1, b: [0xB0 | ch, 38, 0] });   // bend range
+      bend(0, ch, 0, 1);
+    }
+    var last = {}, items = tab.items;
+    items.forEach(function (it, i) {
+      if (it.kind !== "note") return;
+      var ticks = it.ticks;
+      for (var j = i + 1; j < items.length && items[j].kind === "tie"; j++) ticks += items[j].ticks;
+      (it.frets || []).forEach(function (sf) {
+        var s = sf[0], ch = chOf(s), midi = tab.tuning[s] + sf[1], v = techOf(it, s).replace("?", "");
+        var on = Math.round(it.tick * k), len = Math.max(1, Math.round(ticks * k) - 1);
+        var vel = v === "h" || v === "p" || v === "/" || v === "\\" ? 72 : v === "x" ? 50 : 96;
+        if (v === "x") len = Math.min(len, PPQ / 8);
+        if ((v === "/" || v === "\\") && last[s] != null && Math.abs(last[s] - midi) <= RANGE) {
+          var steps = 6, glide = Math.min(len / 2, PPQ / 8);                       // slide in from the note before
+          for (var q = 0; q <= steps; q++) bend(on + Math.round(glide * q / steps), ch, (last[s] - midi) * (1 - q / steps), q ? 3 : 1);
+        } else if (v[0] === "b") {                                                 // bend up to that fret's pitch
+          var up = +v.slice(1) - sf[1];
+          for (var q2 = 0; q2 <= 6; q2++) bend(on + Math.round(Math.min(len * 0.6, PPQ / 4) * q2 / 6), ch, up * q2 / 6, q2 ? 3 : 1);
+        } else if (v === "~") {                                                     // vibrato: a gentle wobble
+          for (var q3 = 0, n3 = Math.max(4, Math.floor(len / (PPQ / 16))); q3 < n3; q3++) bend(on + Math.round(len * q3 / n3), ch, 0.3 * Math.sin(q3 * Math.PI / 2), 3);
+        } else {
+          bend(on, ch, 0, 1);
+        }
+        ev.push({ t: on, o: 2, b: [0x90 | ch, midi, vel] });
+        ev.push({ t: on + len, o: 0, b: [0x80 | ch, midi, 0] });
+        if (v[0] === "b" || v === "~" || v === "/" || v === "\\") bend(on + len, ch, 0, 0);
+        last[s] = midi + (v[0] === "b" ? +v.slice(1) - sf[1] : 0);
+      });
+    });
+    ev.sort(function (a, b) { return a.t - b.t || a.o - b.o; });     // at the same moment: offs, setup, ons, bends
+    var trk = [], t = 0;
+    ev.forEach(function (e) { trk.push.apply(trk, vlq(e.t - t)); trk.push.apply(trk, e.b); t = e.t; });
+    trk.push(0, 0xFF, 0x2F, 0);
+    var head = [0x4D, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, PPQ >> 8, PPQ & 255];
+    var len4 = [(trk.length >>> 24) & 255, (trk.length >>> 16) & 255, (trk.length >>> 8) & 255, trk.length & 255];
+    return new Uint8Array(head.concat([0x4D, 0x54, 0x72, 0x6B], len4, trk));
+  }
+  function saveExport(kind) {
+    flushSave();
+    var data = { id: st.cur, kind: kind };
+    if (kind === "txt") data.text = tabText();
+    else {
+      var bytes = midiBytes(st.tab), bin = "";
+      for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      data.data = btoa(bin);
+    }
+    api("export", data).then(function (d) {
+      if (!d.ok) return toast(d.msg || "Couldn't save it.");
+      toast("Saved " + d.name + " in Philibert's exports folder");
+      status("Saved " + d.name, "ok");
+    });
   }
 
   /* ================= start ================= */

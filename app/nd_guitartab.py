@@ -339,6 +339,35 @@ def new_name(data_dir):
     return f"New tab {n}"
 
 
+def exports_dir(data_dir):
+    d = Path(data_dir) / "guitartab" / "exports"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def export(data_dir, d, body):
+    """A tab saved as .txt or .mid into Philibert's exports folder - no dialog, no file name to give.
+    The same tab exported again replaces its earlier file."""
+    kind = str(body.get("kind") or "")
+    if kind not in ("txt", "mid"):
+        return {"ok": False, "msg": "TabCrafter saves .txt and .mid."}
+    if kind == "txt":
+        data = str(body.get("text") or "").encode("utf-8")
+    else:
+        try:
+            data = base64.b64decode(body.get("data") or "", validate=True)
+        except ValueError:
+            return {"ok": False, "msg": "The MIDI file did not arrive whole - try again."}
+        if data[:4] != b"MThd":
+            return {"ok": False, "msg": "That isn't a MIDI file."}
+    if not data or len(data) > 20 * 2**20:
+        return {"ok": False, "msg": "Nothing to save."}
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", str(_meta(d).get("name") or "tab")).strip(" .")[:80] or "tab"
+    f = exports_dir(data_dir) / (name + (".tab.txt" if kind == "txt" else ".mid"))
+    f.write_bytes(data)
+    return {"ok": True, "path": str(f), "name": f.name, "folder": str(f.parent)}
+
+
 def create_empty(data_dir):
     """A new tab straight away, with no recording yet: no dialog, no file name to give."""
     tid = uuid.uuid4().hex[:12]
@@ -886,15 +915,19 @@ def handle(body, root, data_dir, internet=True, assistant=None):
         return inbox(data_dir)
     if op == "inbox_open":
         return open_folder(inbox_dir(data_dir))
+    if op == "exports_open":
+        return open_folder(exports_dir(data_dir))
     if op == "tuning":
         t = parse_tuning(str(body.get("text") or ""))
         return {"ok": bool(t), "notes": t, "names": [note_name(m) for m in t] if t else []}
     tid = body.get("id")
     d = _dir(data_dir, tid)
-    if op in ("get", "estimate", "transcribe", "save", "rename", "delete", "ask", "attach") and not d:
+    if op in ("get", "estimate", "transcribe", "save", "rename", "delete", "ask", "attach", "export") and not d:
         return {"ok": False, "msg": "That tab is gone."}
     if op == "attach":
         return attach(data_dir, d, body)
+    if op == "export":
+        return export(data_dir, d, body)
     if op in ("estimate", "transcribe") and not audio_file(data_dir, tid):
         return {"ok": False, "msg": "Add the recording first: record it, drop it here, or pick one from the recordings folder."}
     if op == "get":
