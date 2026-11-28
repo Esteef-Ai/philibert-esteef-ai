@@ -8,7 +8,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var st = { installed: false, install: null, internet: true, tunings: [], items: [], cur: null, item: null, tab: null,
              orig: null, undo: [], settings: null, saveT: null, poll: null, sel: null, play: null, speed: 1,
-             mode: null, split: null, ask: { on: false, model: null, busy: false, log: [], draft: "" } };
+             mode: null, split: null, rec: null, ask: { on: false, model: null, busy: false, log: [], draft: "" } };
   try { st.ask.on = localStorage.getItem("tabcrafter.ask") === "on"; } catch (e) { /* private window: stays off */ }
   var NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
   var TIMES = [[4, 4], [3, 4], [2, 4], [6, 8], [12, 8], [5, 4], [7, 8]];
@@ -46,7 +46,7 @@
       h += '<button class="item' + (it.id === st.cur ? " on" : "") + '" type="button" data-id="' + it.id + '"><b>' + esc(it.name) + "</b>" + sub + "</button>";
     });
     n.innerHTML = h;
-    $("new2").onclick = pick;
+    $("new2").onclick = newTab;
     $("splitNav").onclick = openSplit;
     n.querySelectorAll(".item[data-id]").forEach(function (b) { b.onclick = function () { open(b.dataset.id); }; });
     $("new").disabled = !st.installed;
@@ -64,10 +64,10 @@
         + "a hand would play it. You check it against the recording and fix what it got wrong.</p>"
         + '<div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a recording">'
         + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v5h14v-5"/></svg>'
-        + "<b>Drop a guitar recording here</b><span>or click to choose one - .wav, .mp3, .flac or .ogg</span></div>";
+        + "<b>Drop a guitar recording here</b><span>or click for a new tab: record it, or pick one from Philibert's recordings folder</span></div>";
       var d = $("drop");
-      d.onclick = pick;
-      d.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
+      d.onclick = newTab;
+      d.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); newTab(); } };
       status(st.items.length ? st.items.length + " tab" + (st.items.length === 1 ? "" : "s") + " on this drive" : "Ready", "ok");
       return;
     }
@@ -109,12 +109,26 @@
   }
 
   /* ================= a new recording ================= */
+  // + NEW TAB makes the tab at once (saved in Philibert's own data folder, named "New tab N" - rename
+  // it in place). The recording comes after: recorded here, dropped, or picked from Philibert's
+  // recordings folder; the computer's file picker opens only from "choose a file".
+  function newTab() {
+    if (!st.installed) return;
+    if (st.mode === "split") { st.mode = null; history.replaceState(null, "", "#"); }
+    api("create", {}).then(function (d) {
+      if (!d.ok) return toast(d.msg || "Couldn't make a new tab.");
+      loadList(d.id);
+    });
+  }
   function pick() {
     if (!st.installed) return;
-    if (st.mode === "split") { st.mode = null; history.replaceState(null, "", "#"); drawNav(); drawView(); }
     $("file").click();
   }
-  $("file").onchange = function () { if (this.files[0]) add(this.files[0]); this.value = ""; };
+  $("file").onchange = function () {
+    var f = this.files[0]; this.value = "";
+    if (!f) return;
+    if (st.cur && st.item && !st.item.has_audio) attachFile(f); else add(f);
+  };
   function add(file) {
     var m = /\.([a-z0-9]+)$/i.exec(file.name);
     var ext = m ? m[1].toLowerCase() : "";
@@ -139,13 +153,167 @@
     var d = $("drop"); if (d) d.classList.remove("over");
     var f = e.dataTransfer && e.dataTransfer.files[0];
     if (f && st.mode === "split") splitUpload(f);
+    else if (f && st.installed && st.cur && st.item && !st.item.has_audio) attachFile(f);
     else if (f && st.installed) add(f);
   });
+
+
+  /* ================= a tab's recording: record it, drop it, or pick it ================= */
+  var MAX_REC = 600;                       // seconds: 10 minutes of WAV is about 50 MB
+  function drawAdd() {
+    var m = st.item, r = st.rec;
+    var h = '<h1><input id="name" value="' + esc(m.name) + '" aria-label="Name" maxlength="80"><span class="spacer"></span>'
+      + '<button class="btn danger" id="del" type="button">DELETE</button></h1>'
+      + '<p class="lead">Add the guitar recording for this tab. It\'s kept with the tab inside Philibert - nothing to name or save.</p>'
+      + '<div class="card"><h2>Record it now</h2>';
+    if (r && r.on) {
+      h += '<div class="recrow"><button class="btn primary" id="recstop" type="button">■ STOP</button><span class="rectime" id="rectime">0:00</span>'
+        + '<span class="meter"><span id="reclevel"></span></span></div><p class="note">Play the part on its own. Up to 10 minutes.</p>';
+    } else if (r && r.busy) {
+      h += '<p class="note">Keeping the recording…</p>';
+    } else {
+      h += '<div class="recrow"><button class="btn primary" id="recgo" type="button">● RECORD</button>'
+        + '<span class="note">Uses this computer\'s microphone or audio interface.</span></div>';
+    }
+    h += (r && r.err ? '<p class="err">' + esc(r.err) + "</p>" : "") + "</div>"
+      + '<div class="card"><h2>Or use a file<span class="right"><button class="btn" id="inopen" type="button">OPEN THE RECORDINGS FOLDER</button></span></h2>'
+      + '<div class="drop small" id="drop" tabindex="0" role="button"><b>Drop a recording here</b><span>.wav, .mp3, .flac or .ogg · or <u>choose a file</u></span></div>'
+      + '<p class="note">Recordings you put in Philibert\'s recordings folder show up here:</p><div class="inbox" id="inbox"><span class="note">Looking…</span></div></div>';
+    $("view").innerHTML = h;
+    status("Waiting for the recording", "");
+    $("name").onchange = function () { api("rename", { id: st.cur, name: this.value }).then(function () { loadList(); }); };
+    $("del").onclick = function () {
+      if (!confirm("Delete this tab?")) return;
+      recCancel();
+      api("delete", { id: st.cur }).then(function (d) { if (!d.ok) return toast(d.msg); st.cur = null; history.replaceState(null, "", "#"); loadList(); drawView(); });
+    };
+    if ($("recgo")) $("recgo").onclick = recStart;
+    if ($("recstop")) $("recstop").onclick = recStop;
+    $("inopen").onclick = function () { api("inbox_open").then(function (d) { if (!d.ok) toast(d.msg); else setTimeout(loadInbox, 4000); }); };
+    var dz = $("drop");
+    dz.onclick = pick;
+    dz.onkeydown = function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } };
+    loadInbox();
+  }
+  function loadInbox() {
+    var id = st.cur;
+    api("inbox").then(function (d) {
+      var el = $("inbox");
+      if (!el || st.cur !== id) return;
+      if (!d.ok) { el.innerHTML = '<span class="err">' + esc(d.msg) + "</span>"; return; }
+      el.title = d.folder;
+      if (!d.files.length) { el.innerHTML = '<span class="note">None yet. ' + esc(d.folder) + "</span>"; return; }
+      el.innerHTML = d.files.map(function (f) {
+        return '<button class="item inf" type="button" data-n="' + esc(f.name) + '">' + esc(f.name) + "<small>" + esc(f.when) + " · " + (f.size / 1048576).toFixed(1) + " MB</small></button>";
+      }).join("");
+      el.querySelectorAll("button[data-n]").forEach(function (b) {
+        b.onclick = function () { status("Adding " + b.dataset.n + "…"); attach({ inbox: b.dataset.n }); };
+      });
+    });
+  }
+  function attach(data) {
+    var id = st.cur;
+    return api("attach", Object.assign({ id: id }, data)).then(function (d) {
+      if (!d.ok) { status("Couldn't add it"); return toast(d.msg); }
+      loadList(); if (st.cur === id) open(id);
+    });
+  }
+  function attachFile(file) {
+    var m = /\.([a-z0-9]+)$/i.exec(file.name), ext = m ? m[1].toLowerCase() : "";
+    if (["wav", "mp3", "flac", "ogg"].indexOf(ext) < 0) return toast("TabCrafter reads .wav, .mp3, .flac and .ogg recordings.");
+    if (file.size > 200 * 1048576) return toast("That recording is over 200 MB - trim it or save it as an .mp3 first.");
+    status("Adding " + file.name + "…");
+    var r = new FileReader();
+    r.onload = function () { attach({ name: file.name, ext: ext, data: String(r.result).split(",")[1] || "" }); };
+    r.onerror = function () { toast("That file couldn't be read."); };
+    r.readAsDataURL(file);
+  }
+  // Recording: the browser's own recorder (WebM on Windows, MP4 on a Mac), turned into a plain WAV
+  // here so the note finder can read it on every computer without extra software.
+  function recStart() {
+    var r = st.rec = { on: false, busy: false, err: "", chunks: [] };
+    var md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia || !window.MediaRecorder) { r.err = "This browser can't record. Drop a recording instead."; return drawAdd(); }
+    md.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }).then(function (stream) {
+      if (st.rec !== r) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      r.stream = stream; r.id = st.cur;
+      r.mr = new MediaRecorder(stream);
+      r.mr.ondataavailable = function (e) { if (e.data && e.data.size) r.chunks.push(e.data); };
+      r.mr.onstop = function () { recKeep(r); };
+      var AC = window.AudioContext || window.webkitAudioContext;
+      r.ctx = new AC(); var an = r.ctx.createAnalyser(); an.fftSize = 1024;
+      r.ctx.createMediaStreamSource(stream).connect(an);
+      var buf = new Float32Array(an.fftSize);
+      r.t0 = Date.now(); r.on = true; r.mr.start(1000); drawAdd();
+      (function meter() {
+        if (!r.on) return;
+        an.getFloatTimeDomainData(buf);
+        var peak = 0; for (var i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+        var sec = (Date.now() - r.t0) / 1000, lv = $("reclevel"), tm = $("rectime");
+        if (lv) lv.style.width = Math.min(100, peak * 140) + "%";
+        if (tm) tm.textContent = clock(sec);
+        if (sec >= MAX_REC) return recStop();
+        requestAnimationFrame(meter);
+      })();
+    }).catch(function (e) {
+      var mac = /Mac/.test(navigator.platform || navigator.userAgent);
+      r.err = (e && e.name === "NotAllowedError")
+        ? "The microphone isn't allowed. " + (mac ? "Allow it for this browser in System Settings > Privacy & Security > Microphone, then try again."
+                                                 : "Allow it when the browser asks (or in Windows Settings > Privacy & security > Microphone), then try again.")
+        : (e && e.name === "NotFoundError") ? "No microphone was found on this computer." : "Couldn't start recording: " + (e && e.message || e);
+      drawAdd();
+    });
+  }
+  function recStop() {
+    var r = st.rec;
+    if (!r || !r.on) return;
+    r.on = false; r.busy = true;
+    try { r.mr.stop(); } catch (e) { recKeep(r); }
+    drawAdd();
+  }
+  function recCancel() {
+    var r = st.rec; st.rec = null;
+    if (r) { r.on = false; try { r.mr && r.mr.state !== "inactive" && r.mr.stop(); } catch (e) { /* already stopped */ } recRelease(r); }
+  }
+  function recRelease(r) {
+    if (r.stream) r.stream.getTracks().forEach(function (t) { t.stop(); });
+    if (r.ctx) r.ctx.close();
+  }
+  function recKeep(r) {
+    recRelease(r);
+    if (st.rec !== r) return;
+    var blob = new Blob(r.chunks, { type: r.chunks[0] ? r.chunks[0].type : "" });
+    blob.arrayBuffer().then(function (ab) {
+      var AC = window.AudioContext || window.webkitAudioContext, ctx = new AC();
+      return new Promise(function (ok, bad) { ctx.decodeAudioData(ab, ok, bad); }).then(function (audio) { ctx.close(); return audio; });
+    }).then(function (audio) {
+      var wav = toWav(audio), bin = "", bytes = new Uint8Array(wav);
+      for (var i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      st.rec = null;
+      if (st.cur !== r.id) return;
+      var stamp = new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", ".");
+      attach({ name: "Recording " + stamp + ".wav", ext: "wav", data: btoa(bin) });
+    }).catch(function (e) {
+      r.busy = false; r.err = "The recording couldn't be kept: " + (e && e.message || e); drawAdd();
+    });
+  }
+  function toWav(audio) {                // mono 16-bit PCM
+    var n = audio.length, sr = audio.sampleRate, chs = audio.numberOfChannels, mix = new Float32Array(n);
+    for (var c = 0; c < chs; c++) { var d = audio.getChannelData(c); for (var i = 0; i < n; i++) mix[i] += d[i] / chs; }
+    var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+    function str(o, t) { for (var k = 0; k < t.length; k++) v.setUint8(o + k, t.charCodeAt(k)); }
+    str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt "); v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+    v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+    for (var j = 0; j < n; j++) { var x = Math.max(-1, Math.min(1, mix[j])); v.setInt16(44 + j * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true); }
+    return buf;
+  }
 
   /* ================= one recording ================= */
   function open(id) {
     flushSave();
     stop();
+    if (st.rec && st.rec.id !== id) recCancel();
     st.cur = id; st.sel = null; st.undo = []; st.mode = null; st.ask.log = []; st.ask.draft = "";
     history.replaceState(null, "", "#" + id);
     drawNav();
@@ -157,7 +325,8 @@
       var m = d.item;
       st.settings = { strings: m.strings || 6, tuning: m.tuning || "standard", custom: "", bpm: m.bpm || "", time: m.time || [4, 4], steady: !!m.steady };
       if (!st.tunings.some(function (t) { return t.id === st.settings.tuning; })) { st.settings.custom = st.settings.tuning; st.settings.tuning = "custom"; }
-      $("audio").src = "/api/guitartab/audio?id=" + encodeURIComponent(id);
+      if (m.has_audio) $("audio").src = "/api/guitartab/audio?id=" + encodeURIComponent(id); else $("audio").removeAttribute("src");
+      if (!m.has_audio) return drawAdd();
       drawItem();
       if (m.job && m.job.state === "running") pollJob();
     });
@@ -913,7 +1082,7 @@
   }
 
   /* ================= start ================= */
-  $("new").onclick = pick;
+  $("new").onclick = newTab;
   $("split").onclick = openSplit;
   api("status").then(function (d) {
     if (!d.ok) { status("Couldn't reach Philibert"); $("view").innerHTML = '<p class="err">TabCrafter couldn\'t reach Philibert (' + esc(d.msg) + "). Close this window and open it again.</p>"; return; }

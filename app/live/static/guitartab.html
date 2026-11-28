@@ -165,6 +165,13 @@
   .ask .chip { letter-spacing: 0; text-transform: none; font: 12px var(--font); }
   .ask .askrow { display: flex; gap: 8px; }
   .ask .askrow input { flex: 1; min-width: 0; }
+  .recrow { display: flex; align-items: center; gap: 14px; }
+  .rectime { font: 600 16px var(--mono); color: var(--pink); min-width: 56px; }
+  .meter { flex: 1; max-width: 320px; height: 8px; border-radius: 4px; background: rgba(8,15,30,.7); border: 1px solid var(--line); overflow: hidden; }
+  .meter span { display: block; height: 100%; width: 0; background: var(--green); transition: width .08s; }
+  .drop.small { padding: 22px 16px; margin-bottom: 12px; }
+  .inbox { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+  .inbox .inf { text-align: left; }
 </style>
 </head>
 <body>

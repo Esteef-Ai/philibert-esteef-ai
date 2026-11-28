@@ -272,6 +272,7 @@ def _public(d):
     tid = d.name
     job = _jobs.get(tid)
     return {**m, "id": tid, "has_tab": (d / "tab.json").is_file(),
+            "has_audio": any(f.stem == "recording" and f.suffix.lower() in AUDIO for f in d.iterdir()),
             "job": dict(job) if job else None}
 
 
@@ -279,6 +280,103 @@ def listing(data_dir):
     base = Path(data_dir) / "guitartab"
     out = [_public(d) for d in base.iterdir() if d.is_dir() and _ID.match(d.name)] if base.is_dir() else []
     return sorted(out, key=lambda m: m.get("created", ""), reverse=True)
+
+
+def _audio_bytes(ext, data_b64):
+    """A recording sent by the page -> (".ext", bytes) or (None, why not)."""
+    ext = "." + str(ext or "").lower().lstrip(".")
+    if ext not in AUDIO:
+        return None, "TabCrafter reads .wav, .mp3, .flac and .ogg recordings."
+    try:
+        data = base64.b64decode(data_b64 or "", validate=True)
+    except ValueError:
+        return None, "The recording did not arrive whole - try again."
+    if not data:
+        return None, "That file is empty."
+    if len(data) > MAX_AUDIO:
+        return None, "That recording is over 200 MB - trim it or save it as an .mp3 first."
+    return ext, data
+
+
+def inbox_dir(data_dir):
+    """Philibert's own folder for recordings to make tabs from (inside the app's data folder)."""
+    d = Path(data_dir) / "guitartab" / "recordings"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def inbox(data_dir):
+    d = inbox_dir(data_dir)
+    files = sorted((f for f in d.iterdir() if f.is_file() and f.suffix.lower() in AUDIO),
+                   key=lambda f: -f.stat().st_mtime)
+    return {"ok": True, "folder": str(d),
+            "files": [{"name": f.name, "size": f.stat().st_size,
+                       "when": time.strftime("%Y-%m-%d %H:%M", time.localtime(f.stat().st_mtime))} for f in files[:200]]}
+
+
+def open_folder(folder):
+    """Show a folder in Explorer / Finder / the file manager."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return {"ok": False, "msg": "That folder isn't there."}
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(folder))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(folder)])
+        else:
+            subprocess.Popen(["xdg-open", str(folder)])
+    except OSError as e:
+        return {"ok": False, "msg": f"Couldn't open the folder: {e}"}
+    return {"ok": True}
+
+
+def new_name(data_dir):
+    taken = {str(m.get("name") or "") for m in listing(data_dir)}
+    n = 1
+    while f"New tab {n}" in taken:
+        n += 1
+    return f"New tab {n}"
+
+
+def create_empty(data_dir):
+    """A new tab straight away, with no recording yet: no dialog, no file name to give."""
+    tid = uuid.uuid4().hex[:12]
+    d = Path(data_dir) / "guitartab" / tid
+    d.mkdir(parents=True)
+    _save_meta(d, {"name": new_name(data_dir), "file": "", "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "strings": 6, "tuning": "standard", "tuning_notes": parse_tuning("standard"),
+                   "bpm": None, "time": [4, 4], "edited": False})
+    return {"ok": True, "id": tid, "item": _public(d)}
+
+
+def attach(data_dir, d, body):
+    """Give a tab its recording: sent by the page (dropped, chosen or recorded) or one from
+    Philibert's recordings folder. A tab still called "New tab N" takes the recording's name."""
+    if audio_file(data_dir, d.name):
+        return {"ok": False, "msg": "This tab already has its recording - make a new tab for another one."}
+    src = str(body.get("inbox") or "")
+    if src:
+        f = inbox_dir(data_dir) / Path(src).name          # a name in that folder, never a path elsewhere
+        if not f.is_file() or f.suffix.lower() not in AUDIO:
+            return {"ok": False, "msg": "That recording isn't in the folder any more."}
+        if f.stat().st_size > MAX_AUDIO:
+            return {"ok": False, "msg": "That recording is over 200 MB - trim it or save it as an .mp3 first."}
+        ext, stem = f.suffix.lower(), f.stem
+        shutil.copyfile(f, d / ("recording" + ext))
+    else:
+        ext, data = _audio_bytes(body.get("ext"), body.get("data"))
+        if ext is None:
+            return {"ok": False, "msg": data}
+        (d / ("recording" + ext)).write_bytes(data)
+        stem = re.sub(r"\.[^.]+$", "", str(body.get("name") or "")).strip()
+    m = _meta(d)
+    stem = re.sub(r"\s+", " ", stem).strip()[:80]
+    if stem and re.fullmatch(r"New tab \d+", str(m.get("name") or "")):
+        m["name"] = stem
+    m["file"] = (stem or "recording") + ext
+    _save_meta(d, m)
+    return {"ok": True, "item": _public(d)}
 
 
 def create(data_dir, name, ext, data_b64):
@@ -689,14 +787,24 @@ def handle(body, root, data_dir, internet=True, assistant=None):
     if op == "list":
         return {"ok": True, "items": listing(data_dir)}
     if op == "create":
+        if not body.get("data"):
+            return create_empty(data_dir)
         return create(data_dir, body.get("name"), body.get("ext"), body.get("data"))
+    if op == "inbox":
+        return inbox(data_dir)
+    if op == "inbox_open":
+        return open_folder(inbox_dir(data_dir))
     if op == "tuning":
         t = parse_tuning(str(body.get("text") or ""))
         return {"ok": bool(t), "notes": t, "names": [note_name(m) for m in t] if t else []}
     tid = body.get("id")
     d = _dir(data_dir, tid)
-    if op in ("get", "estimate", "transcribe", "save", "rename", "delete", "ask") and not d:
-        return {"ok": False, "msg": "That recording is gone."}
+    if op in ("get", "estimate", "transcribe", "save", "rename", "delete", "ask", "attach") and not d:
+        return {"ok": False, "msg": "That tab is gone."}
+    if op == "attach":
+        return attach(data_dir, d, body)
+    if op in ("estimate", "transcribe") and not audio_file(data_dir, tid):
+        return {"ok": False, "msg": "Add the recording first: record it, drop it here, or pick one from the recordings folder."}
     if op == "get":
         tab = None
         try:
