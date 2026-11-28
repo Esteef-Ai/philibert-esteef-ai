@@ -21044,6 +21044,44 @@ def _yoteach_timer():
             nd_yoteach.tick(db, yoteach_llm)
 
 
+def _code_newer_than(started):
+    """True when a Python file of this app changed after `started` (a running copy's start time)."""
+    try:
+        started = float(started or 0)
+    except (TypeError, ValueError):
+        return False
+    if not started:
+        return False
+    try:
+        return any(f.stat().st_mtime > started + 2 for f in Path(__file__).resolve().parent.glob("*.py"))
+    except OSError:
+        return False
+
+
+def _stop_running_instance(other):
+    """End the copy in `other` (from the run file) and what it started from this drive's runtime
+    (its window, model server...), so this start can take over with the new code."""
+    try:
+        import psutil
+        p = psutil.Process(int(other["pid"]))
+        p.terminate()
+        try:
+            p.wait(10)
+        except psutil.TimeoutExpired:
+            p.kill()
+            p.wait(5)
+    except Exception as e:
+        log(f"Stopping the old copy: {e}", "warn")
+    try:
+        __import__("nd_philibert").stop_drive_processes(_CONFIG_DIR.parent / "runtime")
+    except Exception as e:
+        log(f"Stopping the old copy's helpers: {e}", "warn")
+    try:
+        RUN_FILE.unlink()                 # its run file: this start writes its own
+    except OSError:
+        pass
+
+
 def main():
     # Force UTF-8 output on Windows so the terminal doesn't crash
     import sys
@@ -21063,6 +21101,12 @@ def main():
     load_config()
     if PORTABLE and "--headless" not in sys.argv:
         other = running_instance()
+        if other and _code_newer_than(other.get("started")):
+            # An update (or a deploy) changed the code after that copy started: just opening a
+            # window would keep the old code running, so stop it and start this new one instead.
+            log(f"{PRODUCT} was updated since the running copy started - restarting it", "info")
+            _stop_running_instance(other)
+            other = None
         if other:
             log(f"{PRODUCT} is already running from this drive - opening its window", "info")
             try:
