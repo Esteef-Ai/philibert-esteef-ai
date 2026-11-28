@@ -490,9 +490,28 @@
     return tuning.map(function (m, s) { var n = NAMES[m % 12]; return s === S - 1 && n === low ? n.toLowerCase() : n; });
   }
   function symText(it) { return it.kind === "note" ? it.sym : it.kind === "rest" ? "r" + it.sym : "~" + it.sym; }
+  // Techniques: it.tech = { "<string>": "h" | "p" | "/" | "\\" | "~" | "x" | "b<fret>" }, written the usual
+  // way (5h7 shows as h7 after the 5; 7b9; 7~; x). A trailing "?" = suggested by TabCrafter, not yet checked.
+  var TECH_NAMES = { h: "hammer-on", p: "pull-off", "/": "slide up", "\\": "slide down", "~": "vibrato", x: "muted (dead) note", b: "bend" };
+  function techOf(it, s) { return (it.tech && it.tech[String(s)]) || ""; }
+  function cellText(it, sf) {
+    var v = techOf(it, sf[0]).replace("?", ""), f = String(sf[1]);
+    if (!v) return f;
+    if (v === "x") return "x";
+    if (v === "~") return f + "~";
+    if (v[0] === "b") return f + "b" + v.slice(1);
+    return v + f;                                      // h7, p5, /9, \5
+  }
+  function prevOnString(items, i, s) {                 // the note before on the same string
+    for (var k = i - 1; k >= 0; k--) {
+      var x = (items[k].frets || []).find(function (q) { return q[0] === s; });
+      if (x && items[k].kind === "note") return { i: k, f: x[1] };
+    }
+    return null;
+  }
   function colWidth(it) {
     var w = 0;
-    (it.frets || []).forEach(function (sf) { w = Math.max(w, String(sf[1]).length); });
+    (it.frets || []).forEach(function (sf) { w = Math.max(w, cellText(it, sf).length); });
     return Math.max(w + 1, symText(it).length + 1, Math.floor(it.ticks * 2 / 3));
   }
   function bars(tab) {
@@ -543,7 +562,10 @@
             if (sf) {
               var edited = !o || !(o.frets || []).some(function (x) { return x[0] === sf[0] && x[1] === sf[1]; });
               var sel = st.sel && st.sel.i === i && st.sel.s === s2;
-              h += '<span><button class="f' + (edited ? " edited" : "") + (sel ? " sel" : "") + '" data-i="' + i + '" data-s="' + s2 + '">' + sf[1] + "</button>" + "-".repeat(Math.max(0, w - String(sf[1]).length)) + "</span>";
+              var ct = cellText(it, sf), tv = techOf(it, s2);
+              h += '<span><button class="f' + (edited ? " edited" : "") + (sel ? " sel" : "") + (/\?$/.test(tv) ? " auto" : "") + '" data-i="' + i + '" data-s="' + s2 + '"'
+                + (tv ? ' title="' + esc(TECH_NAMES[tv[0]] + (/\?$/.test(tv) ? " - suggested by TabCrafter, click to keep or change it" : "")) + '"' : "")
+                + ">" + esc(ct) + "</button>" + "-".repeat(Math.max(0, w - ct.length)) + "</span>";
             } else h += '<span class="dash" data-i="' + i + '" data-s="' + s2 + '">' + "-".repeat(w) + "</span>";
           }
           h += '<span class="rh">' + esc(symText(it)) + "</span></div>";
@@ -660,6 +682,31 @@
     else { var re = JSON.stringify(u.tuning) !== JSON.stringify(st.tab.tuning); st.tab.items = u.items; st.tab.tuning = u.tuning; if (re) syncTuning(); }
     closePop(); drawTab(); scheduleSave();
   }
+  function techRow(it, i, s, sf) {
+    var v = techOf(it, s), core = v.replace("?", ""), prev = prevOnString(st.tab.items, i, s);
+    var b = function (code, label, title) {
+      var on = core === code || (code[0] === "b" && core[0] === "b" && core === code);
+      return '<button class="btn' + (on ? " on" : "") + '" type="button" data-tech="' + esc(code) + '" title="' + esc(title) + '">' + label + "</button>";
+    };
+    var h = '<h3>Technique' + (/\?$/.test(v) ? ' · <span class="name">suggested: ' + esc(TECH_NAMES[core[0]]) + "</span>" : "") + "</h3><div class=\"alts techs\">"
+      + b("h", "h", "Hammer-on from the note before on this string" + (prev ? " (fret " + prev.f + ")" : ""))
+      + b("p", "p", "Pull-off from the note before on this string" + (prev ? " (fret " + prev.f + ")" : ""))
+      + b(prev && prev.f > sf[1] ? "\\" : "/", prev && prev.f > sf[1] ? "\\" : "/", "Slide from the note before on this string")
+      + b("b" + (sf[1] + 1), "b½", "Bend up a half step (to the pitch of fret " + (sf[1] + 1) + ")")
+      + b("b" + (sf[1] + 2), "b1", "Bend up a whole step (to the pitch of fret " + (sf[1] + 2) + ")")
+      + b("~", "~", "Vibrato") + b("x", "x", "Muted (dead) note")
+      + (v ? b("", "none", "No technique") : "") + "</div>";
+    if (/\?$/.test(v)) h += '<div class="row"><button class="btn primary" type="button" data-tech="' + esc(core) + '">KEEP IT</button><span class="note">or pick another, or none</span></div>';
+    return h;
+  }
+  function setTech(i, s, code) {
+    change(function (items) {
+      var it = items[i];
+      it.tech = it.tech || {};
+      if (code) it.tech[String(s)] = code; else delete it.tech[String(s)];
+      if (!Object.keys(it.tech).length) delete it.tech;
+    });
+  }
   function editNote(anchor, i, s) {
     closePop();
     var tab = st.tab, it = tab.items[i], tun = tab.tuning;
@@ -679,6 +726,7 @@
         + (alts.length ? '<div class="alts">' + alts.map(function (a) { return '<button class="btn" data-alt="' + a.s + "," + a.f + '" type="button">' + esc(lab[a.s]) + " " + a.f + "</button>"; }).join("") + "</div>"
                         : '<p class="lead" style="margin-bottom:10px;font-size:12px">This note has no other place on the neck here.</p>')
         + '<div class="row">Fret <input type="number" id="pf" min="0" max="24" value="' + sf[1] + '"><button class="btn" id="pset" type="button">SET</button></div>'
+        + techRow(it, i, s, sf)
         + '<div class="row"><button class="btn danger" id="pdel" type="button">DELETE NOTE</button></div>';
     } else {
       h = "<h3>Add a note on the " + esc(lab[s]) + " string</h3>"
@@ -690,10 +738,17 @@
     p.style.left = Math.min(window.innerWidth - 276, r.left) + "px";
     p.style.top = (r.bottom + 6 + 200 > window.innerHeight ? Math.max(8, r.top - p.offsetHeight - 6) : r.bottom + 6) + "px";
     p.addEventListener("click", function (e) { e.stopPropagation(); });
+    p.querySelectorAll("[data-tech]").forEach(function (b) {
+      b.onclick = function () { setTech(i, s, b.dataset.tech); closePop(); };
+    });
     p.querySelectorAll("[data-alt]").forEach(function (b) {
       b.onclick = function () {
         var a = b.dataset.alt.split(",").map(Number);
-        change(function (items) { var x = items[i].frets.find(function (q) { return q[0] === s; }); x[0] = a[0]; x[1] = a[1]; });
+        change(function (items) {
+          var it = items[i], x = it.frets.find(function (q) { return q[0] === s; }), v = techOf(it, s);
+          if (v) { delete it.tech[String(s)]; it.tech[String(a[0])] = v[0] === "b" ? "b" + (+v.slice(1).replace("?", "") - x[1] + a[1]) : v; }
+          x[0] = a[0]; x[1] = a[1];
+        });
         closePop();
       };
     });
@@ -707,6 +762,8 @@
         if (cur.kind === "rest") { cur.kind = "note"; cur.sym = cur.sym; }
         cur.frets = cur.frets || [];
         var x = cur.frets.find(function (q) { return q[0] === s; });
+        var v = techOf(cur, s);
+        if (x && v[0] === "b") cur.tech[String(s)] = "b" + (+v.slice(1).replace("?", "") - x[1] + f);
         if (x) x[1] = f; else cur.frets.push([s, f]);
       });
       closePop();
@@ -717,6 +774,7 @@
       change(function (items) {
         var cur = items[i];
         cur.frets = cur.frets.filter(function (q) { return q[0] !== s; });
+        if (cur.tech) { delete cur.tech[String(s)]; if (!Object.keys(cur.tech).length) delete cur.tech; }
         if (!cur.frets.length) cur.kind = "rest";
       });
       closePop();
@@ -834,17 +892,34 @@
     var spt = 60 / (tab.bpm * tab.tpb) / st.speed;              // seconds a tick
     var start = fromTick || 0, t0 = ctx.currentTime + 0.15;
     var master = ctx.createGain(); master.gain.value = 0.35; master.connect(ctx.destination);
-    var cache = {}, end = 0;
+    var cache = {}, end = 0, lastMidi = {};
     items.forEach(function (it, i) {
       if (it.kind !== "note" || it.tick < start) return;
       var ticks = it.ticks;
       for (var k = i + 1; k < items.length && items[k].kind === "tie"; k++) ticks += items[k].ticks;
       var dur = Math.max(0.15, ticks * spt);
       it.frets.forEach(function (sf, n) {
-        var midi = tab.tuning[sf[0]] + sf[1], key = midi + ":" + Math.round(dur * 4);
-        if (!cache[key]) cache[key] = pluck(ctx, midi, Math.round(dur * 4) / 4 + 0.05, midi + n);
-        var src = ctx.createBufferSource(); src.buffer = cache[key]; src.connect(master);
-        src.start(t0 + (it.tick - start) * spt);
+        var midi = tab.tuning[sf[0]] + sf[1], v = techOf(it, sf[0]).replace("?", ""), at = t0 + (it.tick - start) * spt;
+        var d = v === "x" ? 0.08 : dur, key = midi + ":" + Math.round(d * 4) + (v === "x" ? "x" : "");
+        if (!cache[key]) cache[key] = pluck(ctx, midi, Math.round(d * 4) / 4 + 0.05, midi + n);
+        var src = ctx.createBufferSource(); src.buffer = cache[key];
+        var g = ctx.createGain(); src.connect(g); g.connect(master);
+        g.gain.value = v === "h" || v === "p" || v === "/" || v === "\\" ? 0.55 : v === "x" ? 0.4 : 1;   // no fresh pick
+        var from = lastMidi[sf[0]];
+        if (src.detune && (v === "/" || v === "\\") && from != null) {          // slide in from the note before
+          src.detune.setValueAtTime((from - midi) * 100, at);
+          src.detune.linearRampToValueAtTime(0, at + Math.min(0.12, d / 2));
+        } else if (src.detune && v[0] === "b") {                                 // bend up to that fret's pitch
+          var up = (+v.slice(1) - sf[1]) * 100;
+          src.detune.setValueAtTime(0, at + 0.04);
+          src.detune.linearRampToValueAtTime(up, at + Math.min(0.2, d * 0.6));
+        } else if (src.detune && v === "~") {                                    // vibrato: a slow wobble
+          var lfo = ctx.createOscillator(), depth = ctx.createGain();
+          lfo.frequency.value = 5.5; depth.gain.value = 30; lfo.connect(depth); depth.connect(src.detune);
+          lfo.start(at); lfo.stop(at + d + 0.1);
+        }
+        lastMidi[sf[0]] = midi + (v[0] === "b" ? +v.slice(1) - sf[1] : 0);
+        src.start(at);
       });
       end = Math.max(end, (it.tick - start + ticks) * spt);
     });
@@ -1058,7 +1133,7 @@
           var it = tab.items[i], w = colWidth(it);
           lines = lines.map(function (l, k) {
             var sf = (it.frets || []).find(function (x) { return x[0] === S - 1 - k; });
-            return l + pad(sf ? String(sf[1]) : "", w, "-");
+            return l + pad(sf ? cellText(it, sf) : "", w, "-");
           });
           rh += pad(symText(it), w, " ");
         });

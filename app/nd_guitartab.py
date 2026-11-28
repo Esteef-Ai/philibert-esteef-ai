@@ -453,6 +453,9 @@ def transcribe(root, data_dir, tid, settings):
     return {"ok": True, "item": _public(d)}
 
 
+_TECH = re.compile(r"(h|p|/|\\|~|x|b(?:[0-9]|[12][0-9]|30))\??")    # hammer, pull, slides, vibrato, muted, bend to fret N
+
+
 def _clean_items(items, n_strings):
     """The page's edited tab: only the shape it sent us, with frets on real strings."""
     out = []
@@ -470,7 +473,16 @@ def _clean_items(items, n_strings):
             return None
         if len({s for s, _ in frets}) != len(frets):
             return None
-        out.append({"tick": tick, "ticks": ticks, "kind": it["kind"], "sym": str(it.get("sym", ""))[:4], "frets": frets})
+        row = {"tick": tick, "ticks": ticks, "kind": it["kind"], "sym": str(it.get("sym", ""))[:4], "frets": frets}
+        tech = it.get("tech")
+        if tech and it["kind"] == "note":
+            if not isinstance(tech, dict):
+                return None
+            on = {str(s) for s, _ in frets}
+            tech = {str(k): str(v) for k, v in tech.items() if str(k) in on and _TECH.fullmatch(str(v))}
+            if tech:
+                row["tech"] = tech
+        out.append(row)
     return out
 
 
@@ -483,7 +495,9 @@ EDIT_OPS = """Edit steps you may use (bars are numbered from 1; leave "bars" out
   {"op": "strings", "bars": [from, to], "side": "low"}     same notes on the lower strings ("high" for the higher strings)
   {"op": "transpose", "bars": [from, to], "semitones": N}  move the notes up (N > 0) or down (N < 0); 12 = an octave
   {"op": "tuning", "tuning": "D A D G B E"}                retune the guitar (low string first, same number of strings), same notes
-  {"op": "clear", "bars": [from, to]}                      remove the notes in those bars (they become rests)"""
+  {"op": "clear", "bars": [from, to]}                      remove the notes in those bars (they become rests)
+  {"op": "technique", "bar": B, "beat": 2.5, "string": S, "tech": "hammer-on"}   mark the note at that bar, beat and string
+      (string numbered 1 = highest; tech = hammer-on, pull-off, slide, bend, half bend, vibrato, muted or none)"""
 _KEYS_MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
 _KEYS_MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
 
@@ -546,14 +560,16 @@ def tab_text(tab, items, tuning, focus=()):
             continue
         b = it["tick"] // bt + 1
         beat = round((it["tick"] % bt) / tpb + 1, 2)
-        notes = " ".join(f"{note_name(tuning[s] + f)}({S - s}.{f})" for s, f in sorted(it["frets"], key=lambda x: -x[0]))
+        tech = it.get("tech") or {}
+        notes = " ".join(f"{note_name(tuning[s] + f)}({S - s}.{f}{_tech_word(tech.get(str(s), ''))})"
+                         for s, f in sorted(it["frets"], key=lambda x: -x[0]))
         by_bar.setdefault(b, []).append(f"{beat:g}:{notes}")
         pitches += [(tuning[s] + f, it["ticks"]) for s, f in it["frets"]]
     n_bars = max((it["tick"] // bt for it in items), default=-1) + 1
     hard = _hard_bars(items, bt, tpb)
     head = (f"Tuning (low string first): {' '.join(note_name(m) for m in tuning)}. "
             f"Strings are numbered the way guitarists do: 1 = the highest string, {S} = the lowest. "
-            f"Each note is written name(string.fret) after its beat in the bar. "
+            f"Each note is written name(string.fret) after its beat in the bar, with its technique if it has one. "
             f"Time {ts[0]}/{ts[1]}, {tab.get('bpm')} BPM, {n_bars} bars. "
             f"FACTS worked out from the notes (use these, don't guess): key = {_key_guess(pitches) or 'unknown'}; "
             f"hardest bars = {', '.join(f'bar {b} ({why})' for b, why in hard) or 'none stand out'}.")
@@ -567,6 +583,14 @@ def tab_text(tab, items, tuning, focus=()):
         lines.append(line)
         size += len(line)
     return head + "\n" + "\n".join(lines), n_bars
+
+
+def _tech_word(v):
+    v = v.rstrip("?")
+    if not v:
+        return ""
+    return " " + ({"h": "hammer-on", "p": "pull-off", "/": "slide up", "\\": "slide down", "~": "vibrato", "x": "muted"}.get(v)
+                  or f"bend to fret {v[1:]}")
 
 
 def _bars(op, n_bars):
@@ -612,9 +636,56 @@ def _place(pitches, tuning, cost):
     return sorted([list(x) for x in best[1]]) if best[1] else None
 
 
+def _set_technique(items, tuning, bar_ticks, op, tpb=12):
+    """Ask's "technique" step: the note at a bar, beat and string gets (or loses) a technique."""
+    S = len(tuning)
+    word = str(op.get("tech") or "").lower()
+    try:
+        bar, beat, string = int(op.get("bar")), float(op.get("beat") or 1), int(op.get("string"))
+    except (TypeError, ValueError):
+        return "a technique without its bar, beat and string"
+    s = S - string
+    if not 0 <= s < S:
+        return f"a technique on string {string} (this guitar has {S})"
+    tick = (bar - 1) * bar_ticks + round((beat - 1) * tpb)
+    near = [it for it in items if it["kind"] == "note" and any(x == s for x, _ in it["frets"]) and abs(it["tick"] - tick) <= tpb // 2]
+    if not near:
+        return f"no note on string {string} at bar {bar}, beat {beat:g}"
+    it = min(near, key=lambda x: abs(x["tick"] - tick))
+    f = next(f for x, f in it["frets"] if x == s)
+    if "none" in word or "remove" in word or not word:
+        (it.get("tech") or {}).pop(str(s), None)
+        if not it.get("tech"):
+            it.pop("tech", None)
+        return f"removed the technique at bar {bar}, beat {beat:g}"
+    if "hammer" in word:
+        code = "h"
+    elif "pull" in word:
+        code = "p"
+    elif "slide" in word:
+        i = items.index(it)
+        prev = next((pf for x in reversed(items[:i]) if x["kind"] == "note" for ps, pf in x["frets"] if ps == s), None)
+        code = "\\" if prev is not None and prev > f else "/"
+    elif "half" in word and "bend" in word:
+        code = f"b{f + 1}"
+    elif "bend" in word:
+        code = f"b{f + 2}"
+    elif "vib" in word:
+        code = "~"
+    elif "mute" in word or "dead" in word or word == "x":
+        code = "x"
+    else:
+        return f"a technique TabCrafter doesn't write ({word})"
+    if code.startswith("b") and int(code[1:]) > 30:
+        return "a bend past fret 30"
+    it.setdefault("tech", {})[str(s)] = code
+    return f"marked the note at bar {bar}, beat {beat:g}, string {string} as {_tech_word(code).strip()}"
+
+
 def apply_edits(items, tuning, bar_ticks, edits):
     """Carry out the model's edit steps. -> (items, tuning, what was done, what could not be done)."""
-    items = [dict(it, frets=[list(x) for x in it.get("frets") or []]) for it in items]
+    items = [dict(it, frets=[list(x) for x in it.get("frets") or []], **({"tech": dict(it["tech"])} if it.get("tech") else {}))
+             for it in items]
     tuning = list(tuning)
     S = len(tuning)
     n_bars = max((it["tick"] // bar_ticks for it in items), default=-1) + 1
@@ -647,10 +718,15 @@ def apply_edits(items, tuning, bar_ticks, edits):
                 continue
         elif kind == "strings":
             side = "high" if str(op.get("side")).lower().startswith("h") else "low"
+        elif kind == "technique":
+            msg = _set_technique(items, tuning, bar_ticks, op)
+            (done if msg.startswith("marked") or msg.startswith("removed") else skipped).append(msg)
+            continue
         elif kind != "clear":
             skipped.append(f"an edit TabCrafter can't do ({kind or 'no step named'})")
             continue
-        before = [dict(it, frets=[list(x) for x in it["frets"]]) for it in items]
+        before = [dict(it, frets=[list(x) for x in it["frets"]], **({"tech": dict(it["tech"])} if it.get("tech") else {}))
+                  for it in items]
         changed = lost = 0
         hand = None                                    # where the hand is: keeps re-fretted notes close together
         for it in items:
@@ -660,11 +736,13 @@ def apply_edits(items, tuning, bar_ticks, edits):
             if kind == "clear":
                 if it["kind"] in ("note", "tie"):
                     it.update(kind="rest", frets=[])
+                    it.pop("tech", None)
                     changed += 1
                 continue
             if it["kind"] != "note" or not it["frets"]:
                 continue
             old = {s for s, _ in it["frets"]}
+            tech_at = {tuning[s] + f + shift: ((it.get("tech") or {}).get(str(s), ""), s) for s, f in it["frets"]}
             pitches = [tuning[s] + f + shift for s, f in it["frets"]]
             here = hand if hand is not None else sum(f for _, f in it["frets"]) / len(it["frets"])
             if kind == "position":
@@ -687,6 +765,20 @@ def apply_edits(items, tuning, bar_ticks, edits):
             if sorted(it["frets"]) != placed or kind == "transpose":
                 changed += 1
             it["frets"] = placed
+            tech = {}
+            for s2, f2 in placed:                       # each note keeps its technique (a bend keeps its size)
+                v, s_was = tech_at.get(new_tuning[s2] + f2, ("", s2))
+                if v.rstrip("?") in ("h", "p", "/", "\\") and s2 != s_was:
+                    v = ""                              # a hammer-on or slide can't cross to another string
+                if v.startswith("b"):
+                    old_f = next(f0 for s0, f0 in before[items.index(it)]["frets"] if tuning[s0] + f0 + shift == new_tuning[s2] + f2)
+                    v = f"b{f2 + int(v[1:].rstrip('?')) - old_f}" + ("?" if v.endswith("?") else "")
+                if v:
+                    tech[str(s2)] = v
+            if tech:
+                it["tech"] = tech
+            else:
+                it.pop("tech", None)
             fr = [f for _, f in placed if f > 0]
             if fr:
                 hand = sum(fr) / len(fr) if hand is None else 0.6 * hand + 0.4 * sum(fr) / len(fr)

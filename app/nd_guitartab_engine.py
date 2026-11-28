@@ -80,7 +80,9 @@ def detect_notes(path, tuning, onset=0.6, frame=0.4, min_len_ms=60, cache=None):
     """Basic Pitch's notes, kept in `cache` (a .json) when given: a new BPM or tuning does not
     need the detection again (it covers the whole guitar range, any tuning's included)."""
     if cache and Path(cache).is_file():
-        return json.loads(Path(cache).read_text(encoding="utf-8"))
+        notes = json.loads(Path(cache).read_text(encoding="utf-8"))
+        if not notes or "bend" in notes[0]:            # older caches lack the pitch curves: find them once more
+            return notes
     notes = _detect(path, tuning if not cache else [28, 64], onset, frame, min_len_ms)
     if cache:
         Path(cache).write_text(json.dumps(notes), encoding="utf-8")
@@ -98,7 +100,8 @@ def _detect(path, tuning, onset, frame, min_len_ms):
     _, _, events = inference.predict(str(path), model_or_model_path=str(model), onset_threshold=onset,
                                      frame_threshold=frame, minimum_note_length=min_len_ms,
                                      minimum_frequency=lo, maximum_frequency=hi, melodia_trick=False)
-    notes = [dict(t=float(s), end=float(e), midi=int(p), amp=float(a)) for s, e, p, a, _ in events]
+    notes = [dict(t=float(s), end=float(e), midi=int(p), amp=float(a), bend=[int(x) for x in (b or [])])
+             for s, e, p, a, b in events]
     notes.sort(key=lambda n: (n["t"], n["midi"]))
     return notes
 
@@ -230,6 +233,8 @@ class Event:
     amps: list
     end: int                        # when the notes stop sounding
     frets: list = field(default_factory=list)    # (string index, fret) per kept pitch
+    src: list = field(default_factory=list)      # the detected note behind each pitch
+    tech: dict = field(default_factory=dict)     # string index -> technique (TECHNIQUES)
 
 
 def group_events(notes, max_notes):
@@ -237,13 +242,147 @@ def group_events(notes, max_notes):
     for n in notes:
         e = ev.setdefault(n["tick"], {})
         if n["midi"] not in e or e[n["midi"]][0] < n["amp"]:
-            e[n["midi"]] = (n["amp"], n["tick_end"])
+            e[n["midi"]] = (n["amp"], n["tick_end"], n)
     out = []
     for tick in sorted(ev):
         items = sorted(ev[tick].items(), key=lambda kv: -kv[1][0])[:max_notes]   # loudest first
         items.sort()
-        out.append(Event(tick, [m for m, _ in items], [a for _, (a, _) in items], max(e for _, (_, e) in items)))
+        out.append(Event(tick, [m for m, _ in items], [a for _, (a, _, _) in items], max(e for _, (_, e, _) in items),
+                         src=[n for _, (_, _, n) in items]))
     return out
+
+
+# ── techniques: hammer-ons, pull-offs, slides, bends, vibrato ──────────────────────────────
+# A technique belongs to a note on one string. h / p / slides join it to the note before on that
+# string; "b<fret>" is a bend up to the pitch of that fret; "~" vibrato; "x" a muted (dead) note.
+TECHNIQUES = ("h", "p", "/", "\\", "~", "x")      # plus "b<fret>"
+FPS = 22050 / 256                                # Basic Pitch frames (and bend steps) a second
+LEGATO_JUMP = 1.35       # a new pick attack makes the sound at least this much louder; less = legato
+MERGE_SPLIT_BENDS = False
+LEGATO_STRONG = 1.1      # clearly no pick at all: only then is a note moved onto the string before
+
+
+def load_audio(path):
+    import librosa
+    return librosa.load(str(path), sr=22050, mono=True)
+
+
+def passes_between(audio, t, m_from, m_to):
+    """True when the pitch walks through the notes in between (a slide) around time t, rather
+    than jumping straight there (a hammer-on or pull-off)."""
+    import librosa
+    y, sr = audio
+    a, b = int(max(0, t - 0.12) * sr), int((t + 0.06) * sr)
+    seg = y[a:b]
+    lo, hi = sorted((m_from, m_to))
+    if hi - lo < 2 or len(seg) < 2048:
+        return False
+    f0, voiced, _ = librosa.pyin(seg, fmin=librosa.midi_to_hz(lo - 1), fmax=librosa.midi_to_hz(hi + 1), sr=sr,
+                                 frame_length=1024, hop_length=128)
+    m = librosa.hz_to_midi(f0[voiced & ~np.isnan(f0)]) if np.any(voiced) else np.array([])
+    # a walk, in order: the old pitch, then 3+ frames in a row between, moving the right way, then the new pitch
+    near_from = np.flatnonzero(np.abs(m - m_from) < 0.5)
+    near_to = np.flatnonzero(np.abs(m - m_to) < 0.5)
+    if not len(near_from) or not len(near_to):
+        return False
+    mid = (m > lo + 0.5) & (m < hi - 0.5)
+    run, best = 0, 0
+    for i in range(near_from[0] + 1, near_to[-1]):
+        ok = mid[i] and (run == 0 or (m[i] - m[i - 1]) * (m_to - m_from) >= -0.2)
+        run = run + 1 if ok else 0
+        best = max(best, run)
+    return best >= 3
+
+
+def attack_jumps(path, notes):
+    """How much a note's start jumps out of the sound before it: the loudest 10 ms around the
+    start (20 ms before to 40 ms after - detected starts are a few ms off) over the level 30-60 ms
+    before. A picked note jumps; a hammer-on, pull-off, slide or bend barely does."""
+    import librosa
+    y, sr = path if isinstance(path, tuple) else load_audio(path)
+    hop, win = int(0.005 * sr), int(0.01 * sr)
+    rms = librosa.feature.rms(y=y, frame_length=win, hop_length=hop, center=True)[0]
+    out = []
+    for n in notes:
+        k = int(n["t"] * sr / hop)
+        peak = float(rms[max(0, k - 4):k + 9].max()) if k < len(rms) else 0.0
+        base = rms[max(0, k - 12):max(0, k - 6)]
+        out.append(peak / max(float(base.mean()) if len(base) else 0.0, 1e-4))
+    return out
+
+
+def _bend_shape(bend):
+    """(how far below the end the note starts, in semitones; vibrato?) from a note's bend curve."""
+    if len(bend) < 8:
+        return 0.0, False
+    b = np.asarray(bend, dtype=float)
+    k = max(2, len(b) // 6)
+    start, peak = float(np.median(b[:k])), float(np.percentile(b, 90))
+    rise = (peak - start) / 3.0
+    # vibrato: the curve crosses its own middle at least 4 times (2 cycles) by a third of a semitone or more
+    mid = np.median(b)
+    sign = np.sign(b - mid)
+    sign = sign[sign != 0]
+    swings = int(np.sum(sign[1:] != sign[:-1])) if len(sign) > 1 else 0
+    vib = swings >= 4 and (np.percentile(b, 90) - np.percentile(b, 10)) >= 1 and rise < 0.7
+    return rise, bool(vib)
+
+
+def _glides(pn, n, up):
+    """The pitch slides from note pn into note n (pn bends toward it at its end, or n arrives
+    from that side at its start)."""
+    pb, nb = pn.get("bend") or [], n.get("bend") or []
+    d = 1 if up else -1
+    return (len(pb) >= 4 and (pb[-1] - pb[-4]) * d >= 2) or (len(nb) >= 2 and (nb[min(3, len(nb) - 1)] - nb[0]) * d >= 2)
+
+
+def find_techniques(events, tuning, jumps, audio=None):
+    """Mark hammer-ons, pull-offs, slides, bends and vibrato on the fretted events (in place;
+    a bend that the note finder split in two becomes one bent note). `jumps` maps id(note) ->
+    attack jump. Only clear cases: anything doubtful stays a plain note, and the player can add
+    or remove any technique in TabCrafter. -> the events left."""
+    S = len(tuning)
+    last = None                                       # the single note before: (event, note, string, fret)
+    for e in events:
+        single = len(e.frets) == 1 and e.src and e.src[0] is not None
+        if not single:
+            last = None
+            continue
+        (s, f), n = e.frets[0], e.src[0]
+        rise, vib = _bend_shape(n.get("bend") or [])
+        if vib:
+            e.tech[s] = "~"
+        if last:
+            pe, pn, ps, pf = last
+            legato = jumps.get(id(n), 9) < LEGATO_JUMP and n["t"] - pn["end"] < 0.06 and n["t"] - pn["t"] < 0.8
+            dm = n["midi"] - pn["midi"]
+            if legato and dm and abs(dm) <= 12:
+                curve = _glides(pn, n, dm > 0)                 # the note finder's own pitch curve slides
+                glide = curve or (audio is not None and abs(dm) >= 2 and passes_between(audio, n["t"], pn["midi"], n["midi"]))
+                f_here = n["midi"] - tuning[ps]               # this note on the string before
+                clear = jumps.get(id(n), 9) < LEGATO_STRONG
+                if clear and 0 <= f_here <= MAX_FRET and ps != s:   # can't hammer or slide across strings
+                    s, f = ps, f_here
+                    e.frets = [(s, f)]
+                    e.tech = {ps: v for v in e.tech.values()}
+                if s == ps:
+                    nb = n.get("bend") or []
+                    arrives = len(nb) >= 4 and nb[0] <= -2 and nb[3] - nb[0] >= 2   # this note's own curve rises into it
+                    # Merging a bend the note finder split in two lost real notes on GuitarSet (solo recall
+                    # 91% -> 89%), so it stays off: such a bend shows as two notes, and the player marks it.
+                    if MERGE_SPLIT_BENDS and arrives and 0 < dm <= 2 and pn["end"] - pn["t"] < 0.3:
+                        if pe.tech.get(ps, "~") == "~":           # a hammer-on or slide into it keeps its mark
+                            pe.tech[ps] = f"b{f}"
+                        pe.end = max(pe.end, e.end)
+                        e.frets = []                           # one bent note, not two
+                        last = (pe, n, ps, pf)
+                        continue
+                    if glide or abs(dm) >= 5:
+                        e.tech[s] = "/" if dm > 0 else "\\"
+                    else:
+                        e.tech[s] = "h" if dm > 0 else "p"
+        last = (e, n, s, f)
+    return [e for e in events if e.frets]
 
 
 # ── strings and frets ───────────────────────────────────────────────────────────────────────
@@ -386,7 +525,10 @@ def build_items(events, bar_ticks):
                 chunk = min(length, room)
                 for d, name in split_dur(chunk):
                     k = kind if not (kind == "note" and not first) else "tie"
-                    items.append(dict(tick=t, ticks=d, kind=k, frets=e.frets if k == "note" else [], sym=name))
+                    it = dict(tick=t, ticks=d, kind=k, frets=e.frets if k == "note" else [], sym=name)
+                    if k == "note" and e.tech:
+                        it["tech"] = {str(st): v for st, v in e.tech.items()}
+                    items.append(it)
                     t += d; first = False
                 length -= chunk
     return items
@@ -451,7 +593,11 @@ def beat_time(pos, beats):
     return float(np.interp(pos, idx, beats))
 
 
-def transcribe(path, tuning, bpm, time_sig=(4, 4), offset=None, min_amp=0.1, triplets=True, follow=True, cache=None):
+def transcribe(path, tuning, bpm, time_sig=(4, 4), offset=None, min_amp=0.1, triplets=True, follow=True, cache=None,
+               techniques=None):
+    if techniques is None:                             # GT_NO_TECH=1: plain notes only (for scoring)
+        import os
+        techniques = not os.environ.get("GT_NO_TECH")
     notes = detect_notes(path, tuning, cache=cache)
     lo, hi = tuning[0], tuning[-1] + MAX_FRET
     notes = clean_notes([dict(n) for n in notes if lo <= n["midi"] <= hi], min_amp)
@@ -474,6 +620,16 @@ def transcribe(path, tuning, bpm, time_sig=(4, 4), offset=None, min_amp=0.1, tri
     events = group_events(notes, len(tuning))
     assign_frets(events, tuning)
     events = [e for e in events if e.frets]
+    for e in events:                                   # src follows the kept pitches, in fret order
+        by_pitch = {m: n for m, n in zip(e.pitches, e.src)}
+        e.src = [by_pitch.get(tuning[s] + f) for s, f in e.frets]
+    if techniques:
+        try:
+            audio = load_audio(path)
+            j = attack_jumps(audio, notes)
+            events = find_techniques(events, tuning, {id(n): v for n, v in zip(notes, j)}, audio)
+        except Exception as ex:                        # never lose the tab over the extras
+            print(f"techniques skipped: {ex}", file=sys.stderr)
     bar_ticks = time_sig[0] * TPB * 4 // time_sig[1]
     items = build_items(events, bar_ticks)
     # when each beat falls, from bar 1 (for a cursor that follows the recording)
@@ -528,7 +684,10 @@ def app(argv):
         out = dict(ok=True, tuning=tuning, bpm=float(job["bpm"]), time=[int(num), int(den)], tpb=TPB,
                    bar_ticks=r["bar_ticks"], beat1=r["beat1"], followed=r["followed"], beat_times=r["beat_times"],
                    items=[dict(tick=it["tick"], ticks=it["ticks"], kind=it["kind"], sym=it["sym"],
-                               frets=[list(f) for f in it["frets"]]) for it in r["items"]],
+                               frets=[list(f) for f in it["frets"]],
+                               # "?": found by the engine, for the player to check (TabCrafter shows it apart)
+                               **({"tech": {k: v + "?" for k, v in it["tech"].items()}} if it.get("tech") else {}))
+                          for it in r["items"]],
                    events=[dict(tick=e.tick, end=e.end, frets=[list(f) for f in e.frets]) for e in r["events"]])
         Path(job["out"]).write_text(json.dumps(out), encoding="utf-8")
         print(json.dumps({"ok": True, "events": len(r["events"])}))
