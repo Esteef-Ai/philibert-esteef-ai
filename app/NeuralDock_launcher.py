@@ -18509,6 +18509,8 @@ class Handler(BaseHTTPRequestHandler):
             bare_path = "/live/guitartab.html"
         elif bare_path in ("/tubeloader", "/androidbully"):      # Android Bully (it began as TubeLoader)
             bare_path = "/live/tubeloader.html"
+        elif bare_path == "/spacemap":
+            bare_path = "/live/spacemap.html"
         elif bare_path == "/yeschef":
             bare_path = "/live/yeschef.html"
         elif bare_path == "/images":
@@ -18824,7 +18826,7 @@ class Handler(BaseHTTPRequestHandler):
             import nd_chatref
             self.send_json(nd_chatref.handle(body, "philibert" if PORTABLE else "code", _drive_root()))
             return
-        if path in ("/api/notes", "/api/chats", "/api/desktop", "/api/band", "/api/images", "/api/files", "/api/feedback", "/api/board", "/api/yoteach", "/api/modelshare", "/api/guitartab", "/api/tubeloader", "/api/yeschef"):
+        if path in ("/api/notes", "/api/chats", "/api/desktop", "/api/band", "/api/images", "/api/files", "/api/feedback", "/api/board", "/api/yoteach", "/api/modelshare", "/api/guitartab", "/api/tubeloader", "/api/yeschef", "/api/spacemap"):
             # The Notes app (nd_notes.py) and saved chats (nd_chats.py). They
             # write files, so a page from another site in the user's own browser
             # must not be able to drive them.
@@ -18884,6 +18886,10 @@ class Handler(BaseHTTPRequestHandler):
                 _o = obs()
                 self.send_json(nd_tubeloader.handle(body, _drive_root(), _CONFIG_DIR, *tubeloader_assistant(),
                                                     vault=str(_o.vault) if _o else None))
+                return
+            if path == "/api/spacemap":
+                import nd_spacemap
+                self.send_json(nd_spacemap.handle(body, _drive_root(), _CONFIG_DIR, *tubeloader_assistant()))
                 return
             if path == "/api/guitartab":
                 import nd_guitartab

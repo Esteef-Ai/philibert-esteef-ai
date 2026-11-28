@@ -55,6 +55,9 @@ STORE = [
     {"id": "tubeloader", "name": "Android Bully", "about": "APK Pusher: put apps on Android phones, Fire TV, Google TV, "
      "Android TV and Roku on your home network - over Wi-Fi, by USB cable, or with a QR code the phone scans (no setup) "
      "- with Philibert helping when the device says no. Gets Google's ADB tool the first time (about 13 MB)."},
+    {"id": "spacemap", "name": "SpaceMap", "about": "See what's filling a drive - or an Android phone on a USB cable - "
+     "as a map you can click into, biggest things first, with the largest files and likely leftovers. Philibert says what "
+     "anything is and whether it's safe to delete; on this computer things only go to the Recycle Bin."},
     {"id": "yeschef", "name": "Yes Chef!", "about": "For home cooks and bakers: recipes kept by weight that scale themselves, test versions to compare, several batches at once with their own timers, and a cook mode that keeps the screen on. Add recipes from a link, a PDF, a Word file or a photo - it reads them ahead and flags the overnight rests and early preheats as MUST READ."},
     {"id": "vault", "name": "Retro Vault", "about": "Play your own classic games from the drive (NES, SNES, Genesis, GBA, N64 and "
      "more), with saves kept on the drive."},

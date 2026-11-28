@@ -131,6 +131,10 @@
       p("M9.5 8.5 3.5 5.5 2.5 1.5 6.5 4 10.5 6z", W, K) + p("M22.5 8.5 28.5 5.5 29.5 1.5 25.5 4 21.5 6z", W, K) +
       r(9.5, 4.5, 13, 25, "#202020", K) + r(11, 7, 10, 17, "#3ddc84") +
       r(15, 9, 2, 7, K) + p("M11.5 15h9L16 20z", K) + r(14.5, 26, 3, 1.5, DG),
+    // SpaceMap: a treemap - blocks of a drive's space, the biggest in front
+    spacemap:
+      r(3.5, 5.5, 14, 21, "#2563eb", K) + r(17.5, 5.5, 11, 12, "#e0457b", K) + r(17.5, 17.5, 6, 9, "#f59e0b", K) +
+      r(23.5, 17.5, 5, 9, "#22c55e", K) + r(3.5, 5.5, 14, 3, "#1e3a8a"),
     // Yes Chef!: a chef's hat
     yeschef:
       '<circle cx="10.5" cy="13" r="5" fill="' + W + '" stroke="' + K + '"/>' +
@@ -180,6 +184,7 @@
     feedback: "M3 11l18-7-6 17-3-7zM12 14l9-10",
     board: "M4 4h16v16H4zM7 8h5v4H7zM14 10h4v5h-4zM8 16h3",
     tubeloader: "M7 3h10v18H7zM10.5 18h3M12 7v6M9.5 10.5 12 13l2.5-2.5M5 6 3 3M19 6l2-3",
+    spacemap: "M3 4h18v16H3zM12 4v16M12 11h9M16 11v9",
     yeschef: "M7 14a4 4 0 1 1 2.2-7.3 4 4 0 0 1 5.6 0A4 4 0 1 1 17 14v6H7zM7 17h10M10.5 17v3M13.5 17v3",
     files: "M3 7a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM7 16l3-3 2 2 2-2 3 3",
     models: "M12 3l8 4-8 4-8-4zM4 12l8 4 8-4M4 17l8 4 8-4",
@@ -201,7 +206,7 @@
     files: ["#fcd34d", "#ca8a04"], models: ["#67e8f9", "#0e7490"], trash: ["#d1d5db", "#4b5563"],
     trash_full: ["#d1d5db", "#4b5563"], app: ["#60a5fa", "#1d4ed8"], programs: ["#60a5fa", "#1d4ed8"], folder: ["#fcd34d", "#ca8a04"],
     help: ["#34d399", "#047857"], find: ["#60a5fa", "#1e40af"], docs: ["#93c5fd", "#1d4ed8"], gpu: ["#4ade80", "#15803d"],
-    shutdown: ["#f87171", "#b91c1c"], settings: ["#9ca3af", "#1f2937"], tubeloader: ["#4ade80", "#166534"], yeschef: ["#fdba74", "#9a3412"],
+    shutdown: ["#f87171", "#b91c1c"], settings: ["#9ca3af", "#1f2937"], tubeloader: ["#4ade80", "#166534"], spacemap: ["#60a5fa", "#1d4ed8"], yeschef: ["#fdba74", "#9a3412"],
   };
   var gid = 0;
   function modern(name, size, shape) {
