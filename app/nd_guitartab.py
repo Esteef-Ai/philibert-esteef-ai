@@ -376,13 +376,313 @@ def _clean_items(items, n_strings):
     return out
 
 
-def handle(body, root, data_dir, internet=True):
+# --- Ask: questions and plain-word edits, with the local model ---------------------------------
+# The model never picks frets itself: it answers and names edit steps (EDIT_OPS); the code below
+# does the fret maths, so an edit is always playable, keeps every note's timing and can be undone.
+MAX_FRET = 24
+EDIT_OPS = """Edit steps you may use (bars are numbered from 1; leave "bars" out for the whole tab):
+  {"op": "position", "bars": [from, to], "fret": N}       play those bars around fret N (N to N+4), same notes
+  {"op": "strings", "bars": [from, to], "side": "low"}     same notes on the lower strings ("high" for the higher strings)
+  {"op": "transpose", "bars": [from, to], "semitones": N}  move the notes up (N > 0) or down (N < 0); 12 = an octave
+  {"op": "tuning", "tuning": "D A D G B E"}                retune the guitar (low string first, same number of strings), same notes
+  {"op": "clear", "bars": [from, to]}                      remove the notes in those bars (they become rests)"""
+_KEYS_MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+_KEYS_MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+
+
+def _key_guess(pitches):
+    """The likeliest key from how long each pitch class sounds (Krumhansl profiles)."""
+    hist = [0.0] * 12
+    for m, w in pitches:
+        hist[m % 12] += w
+    if not any(hist):
+        return ""
+    best = None
+    for root in range(12):
+        for prof, kind in ((_KEYS_MAJ, "major"), (_KEYS_MIN, "minor")):
+            score = sum(hist[(root + i) % 12] * prof[i] for i in range(12))
+            if best is None or score > best[0]:
+                best = (score, NAMES[root] + " " + kind)
+    return best[1]
+
+
+def _hard_bars(items, bt, tpb, top=3):
+    """The bars that ask most of the hands: fast notes, wide stretches, big jumps along the neck.
+    -> [(bar number, why)] hardest first."""
+    score, why, last = {}, {}, None
+    for it in items:
+        if it.get("kind") != "note" or not it.get("frets"):
+            continue
+        b = it["tick"] // bt + 1
+        fr = [f for _, f in it["frets"] if f > 0]
+        sc = score.get(b, 0.0) + (tpb / max(1, it["ticks"])) * 0.5          # notes faster than a beat
+        reasons = why.setdefault(b, set())
+        if it["ticks"] * 4 <= tpb:
+            reasons.add("fast notes")
+        if fr and max(fr) - min(fr) >= 4:
+            sc += max(fr) - min(fr) - 2
+            reasons.add("a wide stretch")
+        if fr and last is not None and abs(sum(fr) / len(fr) - last) >= 5:
+            sc += 2
+            reasons.add("a big jump along the neck")
+        if len(it["frets"]) >= 4:
+            sc += 1
+            reasons.add("full chords")
+        if fr:
+            last = sum(fr) / len(fr)
+        score[b] = sc
+    best = sorted(score, key=lambda b: -score[b])[:top]
+    return [(b, ", ".join(sorted(why[b])) or "many notes") for b in best if score[b] > 0]
+
+
+def tab_text(tab, items, tuning, focus=()):
+    """The tab as short text for the model: one line per bar, each note as name(string.fret) at its
+    beat. Bars in `focus` always go in; the rest stop at a size a small model can read."""
+    bt = int(tab.get("bar_ticks") or 48)
+    tpb = int(tab.get("tpb") or 12)
+    ts = tab.get("time") or [4, 4]
+    S = len(tuning)
+    by_bar, pitches = {}, []
+    for it in items:
+        if it.get("kind") != "note" or not it.get("frets"):
+            continue
+        b = it["tick"] // bt + 1
+        beat = round((it["tick"] % bt) / tpb + 1, 2)
+        notes = " ".join(f"{note_name(tuning[s] + f)}({S - s}.{f})" for s, f in sorted(it["frets"], key=lambda x: -x[0]))
+        by_bar.setdefault(b, []).append(f"{beat:g}:{notes}")
+        pitches += [(tuning[s] + f, it["ticks"]) for s, f in it["frets"]]
+    n_bars = max((it["tick"] // bt for it in items), default=-1) + 1
+    hard = _hard_bars(items, bt, tpb)
+    head = (f"Tuning (low string first): {' '.join(note_name(m) for m in tuning)}. "
+            f"Strings are numbered the way guitarists do: 1 = the highest string, {S} = the lowest. "
+            f"Each note is written name(string.fret) after its beat in the bar. "
+            f"Time {ts[0]}/{ts[1]}, {tab.get('bpm')} BPM, {n_bars} bars. "
+            f"FACTS worked out from the notes (use these, don't guess): key = {_key_guess(pitches) or 'unknown'}; "
+            f"hardest bars = {', '.join(f'bar {b} ({why})' for b, why in hard) or 'none stand out'}.")
+    lines, size = [], 0
+    for b in range(1, n_bars + 1):
+        line = f"bar {b}: " + ("  ".join(by_bar[b]) if b in by_bar else "(rest)")
+        if size > 6000 and b not in focus:
+            if not lines or lines[-1] != "...":
+                lines.append("...")
+            continue
+        lines.append(line)
+        size += len(line)
+    return head + "\n" + "\n".join(lines), n_bars
+
+
+def _bars(op, n_bars):
+    """An edit step's bar range as 0-based (first, last), clamped; the whole tab without one."""
+    b = op.get("bars")
+    try:
+        if isinstance(b, (int, float)):
+            b = [b, b]
+        lo, hi = int(b[0]), int(b[-1])
+    except (TypeError, ValueError, IndexError, KeyError):
+        return 0, max(0, n_bars - 1)
+    lo, hi = sorted((lo, hi))
+    return max(0, lo - 1), min(max(0, n_bars - 1), hi - 1)
+
+
+def _place(pitches, tuning, cost):
+    """Strings and frets for pitches sounding together: one note per string, every fret 0-24,
+    lowest total cost (plus a stretch penalty past 4 frets). -> [[string, fret]] or None."""
+    S = len(tuning)
+    opts = [[(s, m - tuning[s]) for s in range(S) if 0 <= m - tuning[s] <= MAX_FRET] for m in pitches]
+    if any(not o for o in opts):
+        return None
+    order = sorted(range(len(pitches)), key=lambda i: len(opts[i]))
+    best = [None, None]
+
+    def go(k, used, chosen, total):
+        if best[0] is not None and total >= best[0]:
+            return
+        if k == len(order):
+            fr = [f for _, f in chosen if f > 0]
+            stretch = (max(fr) - min(fr)) if fr else 0
+            t = total + (10 * (stretch - 4) if stretch > 4 else 0)
+            if best[0] is None or t < best[0]:
+                best[0], best[1] = t, list(chosen)
+            return
+        i = order[k]
+        for s, f in opts[i]:
+            if s not in used:
+                chosen.append((s, f))
+                go(k + 1, used | {s}, chosen, total + cost(s, f))
+                chosen.pop()
+    go(0, frozenset(), [], 0.0)
+    return sorted([list(x) for x in best[1]]) if best[1] else None
+
+
+def apply_edits(items, tuning, bar_ticks, edits):
+    """Carry out the model's edit steps. -> (items, tuning, what was done, what could not be done)."""
+    items = [dict(it, frets=[list(x) for x in it.get("frets") or []]) for it in items]
+    tuning = list(tuning)
+    S = len(tuning)
+    n_bars = max((it["tick"] // bar_ticks for it in items), default=-1) + 1
+    done, skipped = [], []
+    for op in (edits[:8] if isinstance(edits, list) else []):
+        if not isinstance(op, dict):
+            continue
+        kind = str(op.get("op") or "")
+        lo, hi = _bars(op, n_bars)
+        whole = (lo, hi) == (0, max(0, n_bars - 1))
+        where = "the whole tab" if whole else (f"bar {lo + 1}" if lo == hi else f"bars {lo + 1}-{hi + 1}")
+        new_tuning, shift, pos, side = tuning, 0, 0, "low"
+        if kind == "tuning":
+            t = parse_tuning(str(op.get("tuning") or ""))
+            if not t or len(t) != S:
+                skipped.append(f"retune to {op.get('tuning')!r} (it needs {S} notes, low string first)")
+                continue
+            new_tuning, lo, hi = t, 0, max(0, n_bars - 1)
+        elif kind == "transpose":
+            try:
+                shift = max(-24, min(24, int(op.get("semitones"))))
+            except (TypeError, ValueError):
+                skipped.append("a transpose without a number of semitones")
+                continue
+        elif kind == "position":
+            try:
+                pos = max(0, min(MAX_FRET - 4, int(op.get("fret"))))
+            except (TypeError, ValueError):
+                skipped.append("a position without a fret")
+                continue
+        elif kind == "strings":
+            side = "high" if str(op.get("side")).lower().startswith("h") else "low"
+        elif kind != "clear":
+            skipped.append(f"an edit TabCrafter can't do ({kind or 'no step named'})")
+            continue
+        before = [dict(it, frets=[list(x) for x in it["frets"]]) for it in items]
+        changed = lost = 0
+        hand = None                                    # where the hand is: keeps re-fretted notes close together
+        for it in items:
+            b = it["tick"] // bar_ticks
+            if not lo <= b <= hi:
+                continue
+            if kind == "clear":
+                if it["kind"] in ("note", "tie"):
+                    it.update(kind="rest", frets=[])
+                    changed += 1
+                continue
+            if it["kind"] != "note" or not it["frets"]:
+                continue
+            old = {s for s, _ in it["frets"]}
+            pitches = [tuning[s] + f + shift for s, f in it["frets"]]
+            here = hand if hand is not None else sum(f for _, f in it["frets"]) / len(it["frets"])
+            if kind == "position":
+                def cost(s, f, pos=pos):
+                    if pos <= f <= pos + 4:
+                        return 0.01 * s
+                    if f == 0 and pos <= 3:
+                        return 0.5
+                    return 2 * min(abs(f - pos), abs(f - pos - 4))
+            elif kind == "strings":
+                def cost(s, f, side=side):
+                    return (s if side == "low" else (S - 1 - s)) + 0.15 * f + (2 if f > 15 else 0)
+            else:                                      # transpose / tuning: stay near the hand and the old strings
+                def cost(s, f, here=here, old=old):
+                    return (0.4 * abs(f - here) if f > 0 else 0.3) + (0 if s in old else 0.8)
+            placed = _place(pitches, new_tuning, cost)
+            if placed is None:
+                lost += 1
+                continue
+            if sorted(it["frets"]) != placed or kind == "transpose":
+                changed += 1
+            it["frets"] = placed
+            fr = [f for _, f in placed if f > 0]
+            if fr:
+                hand = sum(fr) / len(fr) if hand is None else 0.6 * hand + 0.4 * sum(fr) / len(fr)
+        names = " ".join(note_name(m) for m in new_tuning)
+        if kind == "tuning":
+            if lost:                                   # all or nothing: never half retuned
+                items = before
+                skipped.append(f"retune to {names}: {lost} note(s) are lower than that guitar can play, so nothing was changed")
+                continue
+            tuning = new_tuning
+            done.append(f"retuned to {names}, same notes ({changed} re-fretted)")
+            continue
+        label = {"position": f"moved {where} to around fret {pos}",
+                 "strings": f"moved {where} onto the {side}er strings",
+                 "transpose": f"moved {where} {'up' if shift > 0 else 'down'} {abs(shift)} semitone{'' if abs(shift) == 1 else 's'}",
+                 "clear": f"removed the notes in {where}"}[kind]
+        done.append(f"{label} ({changed} changed)")
+        if lost:
+            skipped.append(f"{lost} note(s) in {where} have no fret on this guitar after that, so they stayed as they were")
+    return items, tuning, done, skipped
+
+
+def _ask_json(llm, messages):
+    text = str(llm(messages) or "").strip()
+    if not text or text.startswith("[Ollama error") or text == "[No response]":
+        raise RuntimeError(text[:200] or "no answer")
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    m = re.search(r"\{.*\}", text, re.S)
+    if m:
+        try:
+            r = json.loads(m.group(0))
+            if isinstance(r, dict):
+                return r
+        except ValueError:
+            pass
+    return {"answer": text, "edits": []}
+
+
+ASK_SYSTEM = """You help a guitarist with a tab TabCrafter wrote from their recording.
+Answer in plain, friendly words, briefly (a few sentences). Talk about bars by number.
+For the key and the hardest bars, use the FACTS line exactly; for anything else, only say what the tab shows.
+When you list edit steps, say what you're changing in one short sentence (TabCrafter adds what it did).
+Only list edit steps for their newest message: changes asked for earlier are already done.
+If they ask you to change the tab, don't write frets yourself: list edit steps and TabCrafter carries them out.
+""" + EDIT_OPS + """
+Reply with JSON only: {"answer": "what you say to them", "edits": [ ...edit steps, or [] when nothing should change ]}"""
+
+
+def ask(tab, items, tuning, question, llm, model_name, history=None):
+    question = re.sub(r"\s+", " ", str(question or "")).strip()[:600]
+    if not question:
+        return {"ok": False, "msg": "Type a question or a change first."}
+    if not llm:
+        return {"ok": False, "msg": "Ask needs a chat model on this drive - add one in Philibert's Models, then try again."}
+    bt = int(tab.get("bar_ticks") or 48)
+    focus = {int(n) for n in re.findall(r"\b(\d{1,4})\b", question)}
+    text, _ = tab_text(tab, items, tuning, focus)
+    msgs = [{"role": "system", "content": ASK_SYSTEM}, {"role": "user", "content": "The tab:\n" + text}]
+    for h in (history or [])[-4:]:
+        if isinstance(h, dict) and h.get("q") and h.get("a"):
+            msgs += [{"role": "user", "content": str(h["q"])[:600]},
+                     {"role": "assistant", "content": json.dumps({"answer": str(h["a"])[:1200], "edits": []})}]
+    facts = text.split("\n", 1)[0]
+    facts = facts[facts.find("FACTS"):] if "FACTS" in facts else ""
+    msgs.append({"role": "user", "content": (facts + "\n\n" if facts else "") + question})
+    try:
+        r = _ask_json(llm, msgs)
+    except Exception as e:
+        return {"ok": False, "msg": f"The model ({model_name}) didn't answer: {e}"}
+    answer = str(r.get("answer") or "").strip()[:3000]
+    edits = r.get("edits") if isinstance(r.get("edits"), list) else []
+    out = {"ok": True, "answer": answer or "(no answer)", "model": model_name, "changed": False, "done": [], "skipped": []}
+    if edits:
+        new_items, new_tuning, done, skipped = apply_edits(items, tuning, bt, edits)
+        out.update(done=done, skipped=skipped)
+        if new_items != items or new_tuning != list(tuning):
+            out.update(changed=True, items=new_items, tuning=new_tuning)
+    return out
+
+
+def handle(body, root, data_dir, internet=True, assistant=None):
     op = str(body.get("op") or "")
     if op.startswith("split_"):              # the Audio File Splitter (needs none of the note finder)
         import nd_audiosplit
         return nd_audiosplit.handle(body, data_dir)
     if op == "status":
+        model = ""
+        if body.get("assistant") and assistant:        # only when the page asks: listing models takes a moment
+            try:
+                model = assistant()[1]
+            except Exception:
+                model = ""
         return {"ok": True, "installed": installed(root), "install": dict(_install), "internet": bool(internet),
+                "assistant": model,
                 "tunings": [{"id": i, "label": label, "notes": parse_tuning(t)} for i, label, t in TUNINGS]}
     if op == "install":
         return install_async(root, internet)
@@ -395,7 +695,7 @@ def handle(body, root, data_dir, internet=True):
         return {"ok": bool(t), "notes": t, "names": [note_name(m) for m in t] if t else []}
     tid = body.get("id")
     d = _dir(data_dir, tid)
-    if op in ("get", "estimate", "transcribe", "save", "rename", "delete") and not d:
+    if op in ("get", "estimate", "transcribe", "save", "rename", "delete", "ask") and not d:
         return {"ok": False, "msg": "That recording is gone."}
     if op == "get":
         tab = None
@@ -411,12 +711,33 @@ def handle(body, root, data_dir, internet=True):
         return r if r.get("ok") else {"ok": False, "msg": "Couldn't hear a steady beat - tap the tempo instead."}
     if op == "transcribe":
         return transcribe(root, data_dir, tid, body)
+    if op == "ask":
+        try:
+            tab = json.loads((d / "tab.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"ok": False, "msg": "Write the tab first, then ask about it."}
+        tuning = body.get("tuning") or tab.get("tuning") or []
+        if not (isinstance(tuning, list) and 4 <= len(tuning) <= 9 and all(isinstance(x, int) and 10 <= x <= 100 for x in tuning)):
+            return {"ok": False, "msg": "That tab's tuning can't be read."}
+        items = _clean_items(body.get("items") if body.get("items") is not None else tab.get("items"), len(tuning))
+        if items is None:
+            return {"ok": False, "msg": "That tab couldn't be read."}
+        llm, model = assistant() if assistant else (None, "")
+        return ask(tab, items, tuning, body.get("q"), llm, model, body.get("history"))
     if op == "save":
         m = _meta(d)
         try:
             tab = json.loads((d / "tab.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {"ok": False, "msg": "There's no tab to save yet."}
+        tuning = body.get("tuning")
+        if tuning is not None:                 # retuned by Ask: same number of strings only
+            if not (isinstance(tuning, list) and len(tuning) == len(tab.get("tuning") or []) and
+                    all(isinstance(x, int) and 10 <= x <= 100 for x in tuning)):
+                return {"ok": False, "msg": "That tuning couldn't be saved."}
+            tab["tuning"] = tuning
+            preset = next((i for i, _, t in TUNINGS if parse_tuning(t) == tuning), None)
+            m.update(tuning=preset or " ".join(note_name(x) for x in tuning), tuning_notes=tuning, strings=len(tuning))
         items = _clean_items(body.get("items"), len(tab.get("tuning") or []))
         if items is None:
             return {"ok": False, "msg": "That edit couldn't be saved."}

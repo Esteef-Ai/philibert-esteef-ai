@@ -8,7 +8,8 @@
   var $ = function (id) { return document.getElementById(id); };
   var st = { installed: false, install: null, internet: true, tunings: [], items: [], cur: null, item: null, tab: null,
              orig: null, undo: [], settings: null, saveT: null, poll: null, sel: null, play: null, speed: 1,
-             mode: null, split: null };
+             mode: null, split: null, ask: { on: false, model: null, busy: false, log: [], draft: "" } };
+  try { st.ask.on = localStorage.getItem("tabcrafter.ask") === "on"; } catch (e) { /* private window: stays off */ }
   var NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
   var TIMES = [[4, 4], [3, 4], [2, 4], [6, 8], [12, 8], [5, 4], [7, 8]];
 
@@ -145,7 +146,7 @@
   function open(id) {
     flushSave();
     stop();
-    st.cur = id; st.sel = null; st.undo = []; st.mode = null;
+    st.cur = id; st.sel = null; st.undo = []; st.mode = null; st.ask.log = []; st.ask.draft = "";
     history.replaceState(null, "", "#" + id);
     drawNav();
     $("view").innerHTML = '<div class="skel" style="width:40%"></div><div class="skel"></div><div class="skel" style="width:70%"></div>';
@@ -192,18 +193,19 @@
                  : '<span class="note">' + (st.tab ? "A new tempo or tuning is quick: the notes are already found." : "The first time takes about a second for every few seconds of audio.") + "</span>")
       + "</div>" + (job && job.state === "error" ? '<p class="err">' + esc(job.error) + " Check the tempo and tuning, then write it again.</p>" : "") + "</div>";
     if (st.tab) {
-      h += '<div class="player"><button class="btn" id="prec" type="button">▶ RECORDING</button><button class="btn" id="ptab" type="button">▶ TAB</button>'
+      h += '<div class="player"><button class="btn" id="prec" type="button">▶ RECORDING</button><button class="btn" id="ptab" type="button" title="Hear the tab itself: a plain plucked string for each note, no effects">▶ PLAY TAB</button>'
         + '<button class="btn" id="pstop" type="button" disabled>■ STOP</button><span class="time" id="ptime">0:00</span>'
         + '<label class="speed">SPEED <input type="range" id="speed" min="50" max="100" step="5" value="' + Math.round(st.speed * 100) + '"><span id="speedv">' + Math.round(st.speed * 100) + '%</span></label>'
         + '<span class="spacer"></span><button class="btn" id="undo" type="button" disabled>UNDO</button><button class="btn" id="dl" type="button">DOWNLOAD .TXT</button></div>'
-        + '<div class="card"><h2>Tab<span class="right"><span class="note" style="font:11px var(--mono);color:var(--faint)">Click a fret to change it · click a dash to add a note · bar numbers jump the player there</span></span></h2><div class="tab" id="tab"></div></div>';
+        + '<div class="card"><h2>Tab<span class="right"><span class="note" style="font:11px var(--mono);color:var(--faint)">Click a fret to change it · click a dash to add a note · bar numbers jump the player there</span></span></h2><div class="tab" id="tab"></div></div>'
+        + '<div class="card ask" id="askcard"></div>';
     } else if (!running) {
       h += '<div class="card"><h2>Tab</h2><p class="lead" style="margin:0">Set the strings, tuning and tempo above, then press <b>Write the tab</b>. '
         + "If you don't know the tempo, play the recording in another player and tap along, or press <b>Guess</b>.</p></div>";
     }
     $("view").innerHTML = h;
     wireItem();
-    if (st.tab) drawTab();
+    if (st.tab) { drawTab(); drawAsk(); }
     status(running ? "Writing the tab…" : st.tab ? (m.edited ? "Edited · saved" : "Tab written " + when(m.written)) : "Ready to write the tab", running ? "" : "ok");
   }
 
@@ -393,18 +395,100 @@
   var resizeT;
   window.addEventListener("resize", function () { clearTimeout(resizeT); resizeT = setTimeout(function () { if (st.tab) drawTab(); }, 150); });
 
+
+  /* ================= Ask: questions and plain-word edits (the drive's local model) ================= */
+  var ASK_EXAMPLES = ["What key is this in?", "Which bars are hardest, and how should I practise them?",
+                      "Move bars 1-4 up to the 7th position", "Play the intro on the low strings",
+                      "Redo this for drop D", "Take bar 3 down an octave"];
+  function syncTuning() {                // the Guitar and tempo card follows a tuning Ask changed
+    var notes = st.tab.tuning, s = st.settings;
+    var t = st.tunings.find(function (x) { return JSON.stringify(x.notes) === JSON.stringify(notes); });
+    s.strings = notes.length;
+    if (t) { s.tuning = t.id; s.custom = ""; } else { s.tuning = "custom"; s.custom = notes.map(function (m) { return NAMES[m % 12]; }).join(" "); }
+    drawItem();
+  }
+  function drawAsk() {
+    var el = $("askcard"), a = st.ask;
+    if (!el) return;
+    if (!a.on) {
+      el.innerHTML = '<h2>Ask<span class="right"><button class="btn" id="askon" type="button">TURN ON</button></span></h2>'
+        + '<p class="lead" style="margin:0">Ask about this tab, or change it in plain words ("move bars 1-4 up to the 7th position", "redo this for drop D"). '
+        + "It uses the chat model on this drive, so nothing leaves the computer. Answers take a few seconds; the tab itself is never slowed down.</p>";
+      $("askon").onclick = function () { a.on = true; try { localStorage.setItem("tabcrafter.ask", "on"); } catch (e) { /* stays on for now */ } a.model = null; drawAsk(); };
+      return;
+    }
+    if (a.model === null) {
+      el.innerHTML = '<h2>Ask</h2><p class="note">Finding this drive\'s chat model…</p>';
+      api("status", { assistant: 1 }).then(function (d) { a.model = (d && d.assistant) || ""; drawAsk(); });
+      return;
+    }
+    var h = '<h2>Ask<span class="right"><span class="note" style="font:11px var(--mono);color:var(--faint)">'
+      + (a.model ? "model: " + esc(a.model) : "no chat model on this drive") + '</span><button class="btn" id="askoff" type="button">TURN OFF</button></span></h2>';
+    if (!a.model) {
+      h += '<p class="lead" style="margin:0">Ask needs a chat model on this drive. Add one in Philibert\'s Models, then come back here.</p>';
+    } else {
+      h += '<div class="asklog" id="asklog">';
+      a.log.forEach(function (x) {
+        h += '<div class="q">' + esc(x.q) + "</div>";
+        if (x.wait) h += '<div class="a wait">Thinking…</div>';
+        else {
+          h += '<div class="a' + (x.err ? " err" : "") + '">' + esc(x.a) + "</div>";
+          (x.done || []).forEach(function (t) { h += '<div class="did">✓ ' + esc(t) + "</div>"; });
+          (x.skipped || []).forEach(function (t) { h += '<div class="did no">✗ ' + esc(t) + "</div>"; });
+          if (x.changed) h += '<div class="did">The tab changed (edited notes are highlighted). UNDO puts it back.</div>';
+        }
+      });
+      h += "</div>";
+      if (!a.log.length) h += '<div class="chips">' + ASK_EXAMPLES.map(function (q) { return '<button class="btn chip" type="button">' + esc(q) + "</button>"; }).join("") + "</div>";
+      h += '<form class="askrow" id="askform"><input type="text" id="askq" maxlength="600" placeholder="Ask about the tab, or say how to change it" value="' + esc(a.draft) + '"'
+        + (a.busy ? " disabled" : "") + '><button class="btn primary" type="submit"' + (a.busy ? " disabled" : "") + ">ASK</button></form>";
+    }
+    el.innerHTML = h;
+    $("askoff").onclick = function () { a.on = false; try { localStorage.setItem("tabcrafter.ask", "off"); } catch (e) { /* stays off for now */ } drawAsk(); };
+    if (!a.model) return;
+    var log = $("asklog"); log.scrollTop = log.scrollHeight;
+    el.querySelectorAll(".chip").forEach(function (b) { b.onclick = function () { $("askq").value = b.textContent; askNow(); }; });
+    $("askq").oninput = function () { a.draft = this.value; };
+    $("askform").onsubmit = function (e) { e.preventDefault(); askNow(); };
+  }
+  function askNow() {
+    var a = st.ask, q = ($("askq").value || "").trim(), id = st.cur;
+    if (!q || a.busy || !st.tab) return;
+    flushSave();
+    var entry = { q: q, wait: true };
+    a.log.push(entry); a.draft = ""; a.busy = true; drawAsk();
+    var hist = a.log.filter(function (x) { return !x.wait && !x.err; }).slice(-4).map(function (x) { return { q: x.q, a: x.a }; });
+    api("ask", { id: id, q: q, items: st.tab.items, tuning: st.tab.tuning, history: hist }).then(function (d) {
+      a.busy = false; entry.wait = false;
+      if (st.cur !== id) return;                       // they opened another tab meanwhile
+      if (!d.ok) { entry.err = true; entry.a = d.msg || "No answer."; return drawAsk(); }
+      entry.a = d.answer; entry.done = d.done; entry.skipped = d.skipped;
+      if (d.changed) {
+        entry.changed = true;
+        st.undo.push(snap()); if (st.undo.length > 100) st.undo.shift();
+        var re = JSON.stringify(d.tuning) !== JSON.stringify(st.tab.tuning);
+        st.tab.items = d.items; st.tab.tuning = d.tuning;
+        if (re) syncTuning(); else { drawTab(); drawAsk(); }
+        scheduleSave();
+      } else drawAsk();
+    });
+  }
+
   /* ================= fixing notes ================= */
   function closePop() { var p = document.querySelector(".pop"); if (p) p.remove(); if (st.sel) { st.sel = null; drawTab(); } }
   document.addEventListener("click", function (e) { var p = document.querySelector(".pop"); if (p && !p.contains(e.target)) closePop(); });
+  function snap() { return JSON.stringify({ items: st.tab.items, tuning: st.tab.tuning }); }
   function change(fn) {
-    st.undo.push(JSON.stringify(st.tab.items));
+    st.undo.push(snap());
     if (st.undo.length > 100) st.undo.shift();
     fn(st.tab.items);
     drawTab(); scheduleSave();
   }
   function undo() {
     if (!st.undo.length) return;
-    st.tab.items = JSON.parse(st.undo.pop());
+    var u = JSON.parse(st.undo.pop());
+    if (Array.isArray(u)) st.tab.items = u;
+    else { var re = JSON.stringify(u.tuning) !== JSON.stringify(st.tab.tuning); st.tab.items = u.items; st.tab.tuning = u.tuning; if (re) syncTuning(); }
     closePop(); drawTab(); scheduleSave();
   }
   function editNote(anchor, i, s) {
@@ -478,7 +562,7 @@
     st.saveT = null;
     if (!st.tab || !st.cur) return;
     var id = st.cur;
-    return api("save", { id: id, items: st.tab.items }).then(function (d) {
+    return api("save", { id: id, items: st.tab.items, tuning: st.tab.tuning }).then(function (d) {
       if (!d.ok) { status("Not saved: " + (d.msg || "")); return toast(d.msg || "That edit couldn't be saved."); }
       if (st.cur === id) { st.item.edited = true; status("Edited · saved", "ok"); }
       var li = st.items.find(function (x) { return x.id === id; }); if (li && !li.edited) { li.edited = true; drawNav(); }
@@ -526,7 +610,7 @@
     if (!$("prec")) return;
     $("prec").classList.toggle("on", mode === "rec"); $("ptab").classList.toggle("on", mode === "tab");
     $("prec").textContent = mode === "rec" ? "❚❚ RECORDING" : "▶ RECORDING";
-    $("ptab").textContent = mode === "tab" ? "❚❚ TAB" : "▶ TAB";
+    $("ptab").textContent = mode === "tab" ? "❚❚ PAUSE TAB" : "▶ PLAY TAB";
     $("pstop").disabled = !mode;
   }
   function stop() {

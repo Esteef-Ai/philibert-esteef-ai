@@ -154,6 +154,17 @@
     .brand span, #keys { display: none; }
     section.view { padding: 16px; }
   }
+  .ask .asklog { max-height: 320px; overflow: auto; display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .ask .q { align-self: flex-end; max-width: 80%; background: rgba(0,242,254,.08); border: 1px solid rgba(0,242,254,.25); color: var(--txt); border-radius: 10px; padding: 7px 11px; font-size: 13px; }
+  .ask .a { max-width: 90%; color: var(--txt); font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; }
+  .ask .a.wait { color: var(--faint); font-style: italic; }
+  .ask .a.err { color: var(--pink); }
+  .ask .did { font: 11.5px var(--mono); color: var(--cyan); }
+  .ask .did.no { color: var(--faint); }
+  .ask .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .ask .chip { letter-spacing: 0; text-transform: none; font: 12px var(--font); }
+  .ask .askrow { display: flex; gap: 8px; }
+  .ask .askrow input { flex: 1; min-width: 0; }
 </style>
 </head>
 <body>

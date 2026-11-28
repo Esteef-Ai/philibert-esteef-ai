@@ -18893,7 +18893,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/guitartab":
                 import nd_guitartab
-                self.send_json(nd_guitartab.handle(body, _drive_root(), _CONFIG_DIR, internet_on()))
+                self.send_json(nd_guitartab.handle(body, _drive_root(), _CONFIG_DIR, internet_on(), tubeloader_assistant))
                 return
             if path == "/api/yoteach":
                 import nd_yoteach
