@@ -209,13 +209,12 @@ def pick_file():
     pattern = ";".join("*" + e for e in sorted(AUDIO))
     try:
         if sys.platform == "win32":
-            ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Windows.Forms;"
-                  "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false};"
-                  "$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Title='Choose a long audio file to split';"
-                  "$d.Filter='Audio files|" + pattern + "|All files|*.*';"
-                  "if($d.ShowDialog($o) -eq 'OK'){[Console]::Out.Write($d.FileName)}")
-            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
-                               timeout=600, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            import nd_winfront                  # opens in front of Philibert's window, not behind it
+            out = nd_winfront.run_dialog(
+                "$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Title='Choose a long audio file to split';"
+                "$d.Filter='Audio files|" + pattern + "|All files|*.*';"
+                "if($d.ShowDialog($o) -eq 'OK'){[Console]::Out.Write($d.FileName)}")
+            return out if out and Path(out).is_file() else ""
         elif sys.platform == "darwin":
             r = subprocess.run(["osascript", "-e", 'POSIX path of (choose file with prompt "Choose a long audio file to split")'],
                                capture_output=True, text=True, timeout=600)

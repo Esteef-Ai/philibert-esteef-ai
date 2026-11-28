@@ -919,13 +919,12 @@ def pick_file():
     """This computer's own Open dialog."""
     try:
         if sys.platform == "win32":
-            ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Windows.Forms;"
-                  "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false};"
-                  "$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Title='Choose the app to put on the TV';"
-                  "$d.Filter='TV apps (*.apk;*.apks;*.xapk;*.zip)|*.apk;*.apks;*.xapk;*.zip|All files|*.*';"
-                  "if($d.ShowDialog($o) -eq 'OK'){[Console]::Out.Write($d.FileName)}")
-            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
-                               timeout=600, encoding="utf-8", creationflags=NO_WINDOW)
+            import nd_winfront                  # opens in front of Philibert's window, not behind it
+            out = nd_winfront.run_dialog(
+                "$d=New-Object System.Windows.Forms.OpenFileDialog;$d.Title='Choose the app to put on the TV';"
+                "$d.Filter='TV apps (*.apk;*.apks;*.xapk;*.zip)|*.apk;*.apks;*.xapk;*.zip|All files|*.*';"
+                "if($d.ShowDialog($o) -eq 'OK'){[Console]::Out.Write($d.FileName)}")
+            return out if out and Path(out).is_file() else ""
         elif sys.platform == "darwin":
             r = subprocess.run(["osascript", "-e", 'POSIX path of (choose file with prompt "Choose the app to put on the TV")'],
                                capture_output=True, text=True, timeout=600)

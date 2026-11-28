@@ -59,6 +59,7 @@
     return api("status").then(function (d) {
       st = d;
       $("editor").hidden = !d.installed;
+      $("folder").hidden = !d.installed;
       $("tabs").hidden = !d.installed;
       if (!d.installed) return setupView();
       if (!form.model || !model(form.model) || !model(form.model).installed) form.model = d.default_model;
@@ -221,8 +222,10 @@
 
   /* ---------- GALLERY ---------- */
   function galleryView() {
-    body.innerHTML = '<section class="pane"><h1>Gallery</h1><p class="lead">Everything made here, newest first. Saved in <code>data\\images</code> on your drive.</p>' +
+    body.innerHTML = '<section class="pane"><h1>Gallery</h1><p class="lead">Everything made here and in the chat, newest first. Saved in <code>data\\images</code> on your drive - ' +
+      '<a href="#" id="gal-folder" style="color:var(--cyan)">open the folder</a>.</p>' +
       '<div class="gal" id="gal"></div></section>';
+    $("gal-folder").addEventListener("click", function (ev) { ev.preventDefault(); openFolder(); });
     api("list").then(function (d) {
       list = d.images || [];
       $("gal").innerHTML = figs(list) || '<p class="empty">Nothing yet.</p>';
@@ -330,6 +333,13 @@
       closeLb(); show(tab);
     });
   });
+  function openFolder(name) {                   // Explorer (Finder on a Mac) on data\images, in front of Philibert
+    api("open_folder", name ? { name: name } : {}).then(function (d) {
+      if (!d.ok) toast("Could not open the folder" + (d.folder ? ": " + d.folder : "."));
+    });
+  }
+  $("folder").addEventListener("click", function () { openFolder(); });
+  $("lb-folder").addEventListener("click", function () { if (cur) openFolder(cur.name); });
   $("editor").addEventListener("click", function () {
     var b = $("editor"); b.textContent = "STARTING…";
     api("start").then(function (d) {

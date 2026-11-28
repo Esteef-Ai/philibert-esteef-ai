@@ -1009,14 +1009,13 @@ def pick_folder(title, start=""):
     start = start if start and Path(start).is_dir() else ""
     try:
         if sys.platform == "win32":
-            ps = ("Add-Type -AssemblyName System.Windows.Forms;"
-                  "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false};"
-                  "$d=New-Object System.Windows.Forms.FolderBrowserDialog;$d.Description=$env:RV_TITLE;"
-                  "$d.ShowNewFolderButton=$false;if($env:RV_START){$d.SelectedPath=$env:RV_START};"
-                  "if($d.ShowDialog($o) -eq 'OK'){[Console]::Out.Write($d.SelectedPath)}")
-            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], capture_output=True, text=True,
-                               timeout=600, env={**os.environ, "RV_TITLE": title, "RV_START": start},
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            import nd_winfront                  # opens in front of Philibert's window, not behind it
+            out = nd_winfront.run_dialog(
+                "$d=New-Object System.Windows.Forms.FolderBrowserDialog;$d.Description=$env:RV_TITLE;"
+                "$d.ShowNewFolderButton=$false;if($env:RV_START){$d.SelectedPath=$env:RV_START};"
+                "if($d.ShowDialog($o) -eq 'OK'){[Console]::Out.Write($d.SelectedPath)}",
+                {"RV_TITLE": title, "RV_START": start})
+            return out if out and Path(out).is_dir() else ""
         elif sys.platform == "darwin":
             r = subprocess.run(["osascript", "-e", f'POSIX path of (choose folder with prompt "{title}")'],
                                capture_output=True, text=True, timeout=600)

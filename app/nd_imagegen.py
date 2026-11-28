@@ -845,6 +845,12 @@ def handle(body, root, internet=True, free_gpu=None):
             return {"ok": True, **upscale(root, str(body.get("name") or ""), free_gpu)}
         if op == "list":
             return {"ok": True, "images": images(root)}
+        if op == "open_folder":                 # the gallery folder in Explorer / Finder, in front of Philibert
+            import nd_winfront
+            out = paths(root)["out"]
+            out.mkdir(parents=True, exist_ok=True)
+            f = image_file(root, str(body.get("name") or ""))
+            return {"ok": nd_winfront.open_folder(out, f.name if f else None), "folder": str(out)}
         if op == "delete":
             return {"ok": trash(root, str(body.get("name") or ""))}
         if op == "model_download":
