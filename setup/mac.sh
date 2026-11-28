@@ -54,10 +54,21 @@ echo "Philibert by Esteef.Ai - $ROOT"
 # -- one Philibert per drive ---------------------------------------------------
 # A second double-click would run setup twice against the same folders. The lock
 # is a folder holding the owner's process id; a stale one (crash) is taken over.
+# Running already, but an update changed its code since it started? Then it restarts itself to use it
+# (closes, and comes back through this script) instead of only showing a window on the old code.
+restart_if_outdated() {
+  local port
+  port="$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' "$ROOT/data/philibert.run.json" 2>/dev/null)"
+  [ -n "$port" ] || return 1
+  curl -s -m 5 -X POST -H "Content-Type: application/json" -d '{"if_outdated": true}' \
+    "http://127.0.0.1:$port/api/philibert/restart" 2>/dev/null | grep -q '"restarting": *true'
+}
+
 LOCK="$ROOT/runtime/.philibert.lock"
 mkdir -p "$ROOT/runtime"
 if ! mkdir "$LOCK" 2>/dev/null; then
   if kill -0 "$(cat "$LOCK/pid" 2>/dev/null)" 2>/dev/null; then
+    if restart_if_outdated; then echo "Philibert is restarting to use its update."; exit 0; fi
     echo; echo "Philibert is already starting or running from this drive."
     echo "Its window will open by itself (the first start can take a while). You can close this one."
     read -r -p "Press Enter to close. " _; exit 0
@@ -76,6 +87,7 @@ if [ -f "$RUNF" ]; then
   RPORT="$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' "$RUNF")"
   RURL="$(sed -n 's/.*"url": *"\([^"]*\)".*/\1/p' "$RUNF")"
   if [ -n "$RPID" ] && kill -0 "$RPID" 2>/dev/null && curl -s -m 3 "http://127.0.0.1:$RPORT/api/status" >/dev/null; then
+    if restart_if_outdated; then rm -rf "$LOCK"; exit 0; fi
     "$CR" --app="$RURL" --user-data-dir="$ROOT/data/browser/mac" --no-first-run --no-default-browser-check >/dev/null 2>&1 &
     exit 0
   fi

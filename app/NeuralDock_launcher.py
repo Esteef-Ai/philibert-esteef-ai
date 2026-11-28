@@ -18978,8 +18978,20 @@ class Handler(BaseHTTPRequestHandler):
             if _origin and urllib.parse.urlparse(_origin).netloc != self.headers.get("Host"):
                 self.send_json({"ok": False, "message": "refused: another site"}, 403)
                 return
+            if path == "/api/philibert/restart":       # a new start found this copy running: restart if outdated
+                old = _code_newer_than(_STARTED)
+                if old or not body.get("if_outdated"):
+                    threading.Timer(1.0, restart_for_update).start()
+                self.send_json({"ok": True, "restarting": bool(old or not body.get("if_outdated"))})
+                return
             import nd_philibert
-            self.send_json(nd_philibert.handle(path, body, log))
+            r = nd_philibert.handle(path, body, log)
+            if path == "/api/philibert/update" and isinstance(r, dict) and r.get("ok") and _code_newer_than(_STARTED):
+                r["restarting"] = True
+                r["message"] = (r.get("message") or "Updated.").split(" Close Philibert")[0] + \
+                    " Philibert restarts by itself in a moment to use it."
+                threading.Timer(2.0, restart_for_update).start()
+            self.send_json(r)
             return
 
         if path == "/api/setup":
@@ -21058,6 +21070,44 @@ def _code_newer_than(started):
         return False
 
 
+def restart_for_update():
+    """Philibert after an update changed its Python code (or a new start found this copy outdated):
+    close everything the usual way, then start again through the drive's own start script, so
+    the new copy gets a fresh model server and window like any start. A small helper waits until
+    this copy and its start script are gone (the drive's lock free), then runs the script."""
+    root = Path(os.environ.get("PHILIBERT_ROOT") or _CONFIG_DIR.parent)
+    full = os.environ.get("ND_START_PATH") == "/full"
+    lock = root / "runtime" / ".philibert.lock"
+    pid = os.getpid()
+    try:
+        if sys.platform == "win32":
+            bat = root / ("Start-Full-Windows.bat" if full else "Start-Windows.bat")
+            q = lambda x: "'" + str(x).replace("'", "''") + "'"
+            ps = (f"while (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 400 }}; "
+                  f"foreach ($i in 1..150) {{ try {{ $f = [IO.File]::Open({q(lock)}, 'OpenOrCreate', 'ReadWrite', 'None'); "
+                  f"$f.Close(); break }} catch {{ Start-Sleep -Milliseconds 300 }} }}; "
+                  f"Start-Process -FilePath {q(bat)} -WorkingDirectory {q(root)}")
+            subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", ps],
+                             creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0),  # not DETACHED_PROCESS: PowerShell with no console quits at once
+                             close_fds=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        elif sys.platform == "darwin":
+            cmd = root / ("Start-Full-Mac.command" if full else "Start-Mac.command")
+            q = lambda x: "'" + str(x).replace("'", "'\\''") + "'"
+            sh = (f"while kill -0 {pid} 2>/dev/null; do sleep 0.4; done; "
+                  f"for i in $(seq 1 150); do [ -d {q(lock)} ] || break; sleep 0.3; done; open {q(cmd)}")
+            subprocess.Popen(["/bin/sh", "-c", sh], start_new_session=True, close_fds=True,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            log("Updated - close Philibert and start it again to use the new version", "info")
+            return
+    except Exception as e:
+        log(f"Couldn't restart by itself ({e}) - close Philibert and start it again", "warn")
+        return
+    log("Restarting Philibert to use the new version", "info")
+    shut_down_portable()                    # does not return
+
+
 def _stop_running_instance(other):
     """End the copy in `other` (from the run file) and what it started from this drive's runtime
     (its window, model server...), so this start can take over with the new code."""
@@ -21072,10 +21122,7 @@ def _stop_running_instance(other):
             p.wait(5)
     except Exception as e:
         log(f"Stopping the old copy: {e}", "warn")
-    try:
-        __import__("nd_philibert").stop_drive_processes(_CONFIG_DIR.parent / "runtime")
-    except Exception as e:
-        log(f"Stopping the old copy's helpers: {e}", "warn")
+    clear_old_processes()                 # its window and helpers; never the model server this start launched
     try:
         RUN_FILE.unlink()                 # its run file: this start writes its own
     except OSError:

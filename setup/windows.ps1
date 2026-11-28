@@ -26,6 +26,17 @@ function Say-Box($text, $title, $icon) {
     [void][System.Windows.Forms.MessageBox]::Show($text, $title, "OK", $icon)
 }
 
+# Running already, but an update changed its code since it started? Then it restarts itself to use it
+# (closes, and comes back through this script) instead of only showing a window on the old code.
+function Restart-IfOutdated {
+    try {
+        $run = Get-Content (Join-Path $data "philibert.run.json") -Raw | ConvertFrom-Json
+        $r = Invoke-RestMethod "http://127.0.0.1:$($run.port)/api/philibert/restart" -Method Post `
+            -ContentType "application/json" -Body '{"if_outdated": true}' -TimeoutSec 5
+        return [bool]$r.restarting
+    } catch { return $false }
+}
+
 # -- one Philibert per drive ---------------------------------------------------
 # A second double-click would run setup twice against the same folders and the
 # two would fight over files. Windows releases this lock by itself when the
@@ -35,6 +46,7 @@ New-Item -ItemType Directory -Force (Split-Path $lockPath) | Out-Null
 try {
     $script:driveLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
 } catch {
+    if (Restart-IfOutdated) { exit 0 }
     Say-Box "Philibert is already starting or running from this drive.`n`nIts window opens by itself - the first start can take a while." "Philibert" "Information"
     exit 0
 }
@@ -46,6 +58,7 @@ try {
     $run = Get-Content (Join-Path $data "philibert.run.json") -Raw | ConvertFrom-Json
     if ($run.pid -and (Get-Process -Id $run.pid -ErrorAction SilentlyContinue)) {
         Invoke-WebRequest "http://127.0.0.1:$($run.port)/api/status" -UseBasicParsing -TimeoutSec 3 | Out-Null
+        if (Restart-IfOutdated) { exit 0 }
         Start-Process -FilePath (Join-Path $rt "chromium\chrome-win64\chrome.exe") -ArgumentList @(
             "--app=$($run.url)", "--user-data-dir=`"$(Join-Path $data 'browser\windows')`"",
             "--no-first-run", "--no-default-browser-check", "--start-maximized")
