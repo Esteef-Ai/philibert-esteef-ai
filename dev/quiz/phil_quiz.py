@@ -426,6 +426,8 @@ def rescore(row, item):
 
 def report(run_dir):
     rows = [json.loads(l) for l in open(run_dir / "results.jsonl", encoding="utf-8") if l.strip()]
+    # a request asked again after a cut-off run: its newest row is the one that counts
+    rows = list({(r["model"], r["run"], r["id"]): r for r in rows}.values())
     items = {i["id"]: i for i in json.loads(ITEMS.read_text(encoding="utf-8"))["items"]}
     rows = [rescore(r, items[r["id"]]) if r["id"] in items else r for r in rows]
     lines = [f"# Philibert behaviour quiz - {run_dir.name}", "",
@@ -487,6 +489,9 @@ def run(args):
         for line in open(run_dir / "results.jsonl", encoding="utf-8"):
             if line.strip():
                 r = json.loads(line)
+                # cut off (Philibert closed, the run stopped): asked again, and the new row counts
+                if r.get("error") or not str(r.get("reply") or "").strip() and not r.get("tools"):
+                    continue
                 done.add((r["model"], r["run"], r["id"]))
     ollama_proc = None
     ollama_exe = None
