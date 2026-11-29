@@ -14,6 +14,7 @@ Entry point: handle(body, data_dir, apps_dir, shutdown) -> dict.
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -35,7 +36,10 @@ DEFAULTS = {"theme": "win95", "wallpaper": "teal", "sounds": True, "boot": True,
             # before the store, which keeps every app it had; Setup writes [] on a fresh one.
             "installed": None,
             # windows that were open when the theme changed, waiting in the tray
-            "parked": []}
+            "parked": [],
+            # Philibert's desktop folders (shared/desktop_folders.js): [{id, name, color, emblem, apps}].
+            # None = never set up: the desktop makes its three starting folders the first time it opens.
+            "folders": None}
 # The core - always on the desktop. Everything else comes from the App Store.
 CORE = ("chat", "store", "control", "trash")
 STORE = [
@@ -124,7 +128,17 @@ def settings(data_dir):
     return s
 
 
+# The desktop can send two saves at once (an icon's place and a folder change); on Windows the second
+# rename of .desktop.json.saving then fails (WinError 32) and that change is lost. One at a time.
+_save_lock = threading.RLock()
+
+
 def save_settings(data_dir, changes):
+    with _save_lock:
+        return _save_settings(data_dir, changes)
+
+
+def _save_settings(data_dir, changes):
     s = settings(data_dir)
     for k, v in (changes or {}).items():
         if k not in DEFAULTS:
@@ -160,6 +174,23 @@ def save_settings(data_dir, changes):
                     except (TypeError, ValueError, IndexError, KeyError):
                         continue
             v = clean
+        if k == "folders":
+            if not isinstance(v, list):
+                continue
+            out, seen = [], set()
+            for f in v[:40]:
+                if not isinstance(f, dict):
+                    continue
+                fid = re.sub(r"[^a-z0-9\-]", "", str(f.get("id") or ""))[:24]
+                if not fid or fid in seen:
+                    continue
+                seen.add(fid)
+                out.append({"id": fid,
+                            "name": str(f.get("name") or "").strip()[:40] or "New Folder",
+                            "color": re.sub(r"[^a-z]", "", str(f.get("color") or ""))[:16] or "manila",
+                            "emblem": re.sub(r"[^a-z0-9:\-]", "", str(f.get("emblem") or ""))[:60],
+                            "apps": [str(a)[:60] for a in (f.get("apps") or []) if isinstance(a, str)][:60]})
+            v = out
         if k == "wallpaper":
             v = re.sub(r"[^a-z0-9\-]", "", str(v))[:30] or "teal"
         s[k] = v

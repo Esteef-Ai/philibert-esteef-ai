@@ -239,6 +239,23 @@ DESKTOP_TRASH_PY = [
 DESKTOP_TRASH_JS = [
     ("live/static/desktop/desktop.js", L(_shared_lf("desktop_trash.was.js")), _shared_lf("desktop_trash.js"), 1),
 ]
+# Folders on Philibert's desktop (shared/desktop_folders.js): folder icons that open a window of apps, three to start
+# with, New Folder / Rename / Change icon / Delete, apps moved by drag or Move to folder. The desktop shows deskApps()
+# (apps not in a folder, plus the folders); appById and iconHtml learn about folders. The drag and menu hooks are in
+# shared/desktop_remove.js. Philibert's app only.
+DESKTOP_FOLDERS = [
+    ("live/static/desktop/desktop.js",
+     L("  function appById(id) { return allApps().find(function (a) { return a.id === id; }); }"),
+     "  function appById(id) { return allApps().concat(folderApps()).find(function (a) { return a.id === id; }); }", 1),
+    ("live/static/desktop/desktop.js", L("  function iconHtml(app, size) {\n"),
+     "  function iconHtml(app, size) {\n    if (app.folder) return folderIcon(app.folder, size);\n", 1),
+    ("live/static/desktop/desktop.js", L("    iconsEl.innerHTML = allApps().map(function (a, i) {"),
+     "    iconsEl.innerHTML = deskApps().map(function (a, i) {", 1),
+    ("live/static/desktop/desktop.js",
+     L("  window.PhilDesktop = { open: open, close: close, msgbox: msgbox, startSaver: startSaver };"),
+     _shared_lf("desktop_folders.js") +
+     "  window.PhilDesktop = { open: open, close: close, msgbox: msgbox, startSaver: startSaver };", 1),
+]
 # The picture engine (shared/nd_imagegen_engine.py, shared/images_engine.js): ComfyUI's own reason when it turns a
 # picture down (was "HTTP Error 400: Bad Request"), one picture at a time, STOP / UNLOAD / TURN OFF and the engine's
 # state in the Image Generation header; a fixed seed is no longer remembered between sessions and a second window no
@@ -319,7 +336,7 @@ PHONE_HELP_JS = [
 APP_ADDONS = [(CHATREF_BOTH, "chatref"), (CODEICON_APP, "nd_codelaunch|openCode"), (DESKTOP_REMOVE, "removeIcons"),
               (FEEDBACK_REPLIES_PY, "nd_feedback_replies"), (FEEDBACK_REPLIES_JS, "PhilFeedback"),
               (FEEDBACK_REPLIES_HTML, "feedback_replies"), (FEEDBACK_REPLIES_DESKTOP, "feedbackNews"),
-              (DESKTOP_TRASH_PY, "nd_desktop_trash"), (DESKTOP_TRASH_JS, "app_trash_list"),
+              (DESKTOP_TRASH_PY, "nd_desktop_trash"), (DESKTOP_TRASH_JS, "app_trash_list"), (DESKTOP_FOLDERS, "PhilFolders"),
               (IMAGEGEN_ENGINE_PY, "nd_imagegen_engine"), (IMAGEGEN_ENGINE_HTML, "images_engine"),
               (IMAGEGEN_ENGINE_JS, "PhilSeed"), (PHONE_HELP_PY, "nd_phone_help"), (PHONE_HELP_JS, "phone-help")]
 

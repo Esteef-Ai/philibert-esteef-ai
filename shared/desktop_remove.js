@@ -8,6 +8,7 @@
      itself stay. */
   var KEEP_ICONS = ["chat", "store", "control", "trash", "code", "power"];
   function removable(id) {
+    if (String(id).indexOf("folder:") === 0) return false;       // a folder is deleted, not removed (desktop_folders.js)
     var a = appById(id);
     return !!a && (a.published || KEEP_ICONS.indexOf(id) < 0);
   }
@@ -65,13 +66,17 @@
   }
   function iconMenu(ids, x, y, anchor) {
     var can = ids.filter(removable), items;
-    if (ids.length === 1) {
+    var movable = ids.filter(function (i) { return PhilFolders.movable(i); });
+    var moveItem = { label: "Move to folder...", off: !movable.length, run: function () { PhilFolders.moveDialog(movable); } };
+    if (ids.length === 1 && String(ids[0]).indexOf("folder:") === 0) {
+      items = PhilFolders.menu(ids[0].slice(7));
+    } else if (ids.length === 1) {
       var id = ids[0];
       items = [{ label: "Open", run: function () { open(id); } }, "-"];
       if (id === "trash") items.push({ label: "Empty Trash", run: emptyTrash });
-      else items.push({ label: "Remove from desktop", off: !can.length, run: function () { removeIcons(ids); } });
+      else items.push(moveItem, { label: "Remove from desktop", off: !can.length, run: function () { removeIcons(ids); } });
     } else {
-      items = [{ label: "Open " + ids.length + " items", run: function () { ids.forEach(function (i) { open(i); }); } }, "-",
+      items = [{ label: "Open " + ids.length + " items", run: function () { ids.forEach(function (i) { open(i); }); } }, "-", moveItem,
                { label: can.length === ids.length ? "Remove " + ids.length + " from desktop"
                    : "Remove " + can.length + " of " + ids.length + " from desktop", off: !can.length,
                  run: function () { removeIcons(ids); } }];
@@ -90,7 +95,15 @@
     iconMenu(selectedIds(), ev.clientX, ev.clientY, d);
   });
   desk.addEventListener("contextmenu", function (ev) {
-    if (eatMenu) { eatMenu = false; ev.preventDefault(); }
+    if (eatMenu) { eatMenu = false; ev.preventDefault(); return; }
+    // right-click an empty part of the desktop: New Folder
+    var empty = ev.target === desk || ev.target === iconsEl || ev.target.id === "wallart";
+    if (!empty) return;
+    ev.preventDefault();
+    dropMenu(document.createElement("span"), [{ label: "New Folder", run: function () { PhilFolders.create(ev.clientX, ev.clientY); } },
+                       { label: "Line up icons", run: cleanUp }]);
+    fly.style.left = Math.max(0, Math.min(ev.clientX, innerWidth - fly.offsetWidth - 4)) + "px";
+    fly.style.top = Math.max(0, Math.min(ev.clientY, innerHeight - fly.offsetHeight - 4)) + "px";
   });
   iconsEl.addEventListener("keydown", function (ev) {
     var d = ev.target.closest(".dicon");
@@ -142,7 +155,7 @@
     var from = group.map(function (e) { return [e.offsetLeft, e.offsetTop]; });
     var trash = iconsEl.querySelector('.dicon[data-id="trash"]');
     if (trash && group.indexOf(trash) >= 0) trash = null;        // the Trash can't go in itself
-    var sx = ev.clientX, sy = ev.clientY, moved = false, over = false;
+    var sx = ev.clientX, sy = ev.clientY, moved = false, over = false, into = null;
     function mv(e) {
       var dx = e.clientX - sx, dy = e.clientY - sy;
       if (!moved && Math.abs(dx) + Math.abs(dy) < 5) return;
@@ -156,11 +169,18 @@
         over = e.clientX >= q.left && e.clientX <= q.right && e.clientY >= q.top && e.clientY <= q.bottom;
         trash.classList.toggle("drop-target", over);
       }
+      into = over ? null : PhilFolders.dropTarget(e.clientX, e.clientY, group);     // a folder icon or window
     }
     function up() {
       removeEventListener("pointermove", mv); removeEventListener("pointerup", up);
       group.forEach(function (g) { g.classList.remove("dragging"); });
+      PhilFolders.dropTarget(null);
       if (!moved) return;
+      if (into) {                                       // dropped on a folder: the apps go in it
+        group.forEach(function (g, i) { g.style.left = from[i][0] + "px"; g.style.top = from[i][1] + "px"; });
+        PhilFolders.move(group.map(function (g) { return g.dataset.id; }), into);
+        return;
+      }
       if (over) {
         trash.classList.remove("drop-target");
         group.forEach(function (g, i) { g.style.left = from[i][0] + "px"; g.style.top = from[i][1] + "px"; });

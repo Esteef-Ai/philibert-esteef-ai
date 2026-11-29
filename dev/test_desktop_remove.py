@@ -44,7 +44,9 @@ for d in (apps_dir / "other", apps_dir / ".trash" / "other-20261101-120000"):
     (d / "app.json").write_text(json.dumps({"name": "Other", "entry": "index.html", "source": "nd"}), encoding="utf-8")
 # known places for the icons the test boxes in; everything else keeps its default place down the left
 PLACES = {"models": [600, 100], "band": [600, 176], "app:mytool": [840, 100], "control": [840, 176], "board": [400, 400]}
-rd.save_settings(data, {"theme": "win95", "boot": False, "sounds": False, "screensaver": False, "icons": {"taskbar": PLACES}})
+# no folders: this test is about a flat desktop (folders: test_desktop_folders.py)
+rd.save_settings(data, {"theme": "win95", "boot": False, "sounds": False, "screensaver": False, "icons": {"taskbar": PLACES},
+                   "folders": []})
 
 
 class H(http.server.BaseHTTPRequestHandler):
