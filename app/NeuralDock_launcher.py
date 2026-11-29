@@ -17602,11 +17602,19 @@ def extract_memory_from_conversation(model, messages):
                 from nd_obsidian_memory import looks_secret
             except Exception:
                 looks_secret = lambda s: True     # noqa: E731 - can't check, so keep nothing
+            # the secret itself, said on a line about a password ("my bank password is Tulip-4471"), is
+            # never kept either - even as a bare "Tulip-4471" with the word "password" left out
+            said = set()
+            for m in messages[-20:]:
+                for line in str(m.get("content") or "").splitlines():
+                    if looks_secret(line):
+                        said |= {t.lower() for t in _re.findall(r"(?=[\w-]*\d)[\w-]{4,}", line)}
             for cat in MEMORY_CATEGORIES:
                 items = extracted.get(cat, [])
                 if isinstance(items, list):
                     # passwords, codes, keys and card numbers are never kept, whatever the model returned
-                    result[cat] = [str(i)[:100] for i in items if i and not looks_secret(i)]
+                    result[cat] = [str(i)[:100] for i in items if i and not looks_secret(i)
+                                   and not any(t in str(i).lower() for t in said)]
             return result
     except Exception as e:
         log(f"Memory extraction failed: {e}", "warn")
