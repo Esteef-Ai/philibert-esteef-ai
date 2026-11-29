@@ -15308,6 +15308,20 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                     needs.append({"tool": c["name"], "arg": (c.get("_arg") or _summ(c["arguments"])),
                                   "tier": "yellow", "key": k, "warning": "",
                                   "scope": "remembered for the rest of this chat"})
+            if PORTABLE and needs:
+                # a switch in Control Panel > Ask First covers this request: the card says so (full
+                # edition only - the chat-only edition has no Control Panel to point at)
+                try:
+                    import nd_asks
+                    import nd_retro_desktop
+                    if nd_retro_desktop.edition(_CONFIG_DIR) == "full":
+                        _labels = dict(nd_asks.KINDS)
+                        for _n in needs:
+                            _k = nd_asks.kind_for(_n["tool"], program=(_n["tool"] == "open_item"))
+                            if _k:
+                                _n["switch"] = _labels[_k]
+                except Exception as _he:
+                    log(f"ask-first hint skipped: {_he}", "warn")
             return needs
 
         # ── Hard blacklist: refused, never offered ──
