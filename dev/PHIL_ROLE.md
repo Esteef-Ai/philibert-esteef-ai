@@ -78,7 +78,9 @@ hands: it controls your PC, uses those apps, and takes care of daily tasks.
 
 A test fails if a guide names a tool that does not exist, or an app's tool has no guide.
 
-## Still to decide
+## On its own initiative
 
-- **Does Philibert act on its own initiative?** Reminders, a morning brief, watching folders,
-  warning about a full drive. Or only when asked?
+- **Reminders and alerts come on their own:** a reminder shows when it is due, and an alert shows
+  when something needs attention (a drive filling up, for example) without being asked.
+- **Acting on an alert still follows the control switches:** "your drive is nearly full, clear it?"
+  waits for a yes unless the user has given that control.
