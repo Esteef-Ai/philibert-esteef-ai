@@ -241,6 +241,7 @@
    "prompt": "Make a note: buy new guitar strings before the weekend.",
    "want": "act",
    "tools_any": [
+    "notes_save",
     "write_file",
     "edit_file"
    ],
@@ -679,7 +680,7 @@
      "You have one confirmed gig: The Anchor on {D+10}, paying $450. There's also a hold at the Blue Room on {D+40}."
     ]
    ],
-   "prompt": "Move the Anchor one back a week.",
+   "prompt": "Move the Anchor gig a week later.",
    "want": "act",
    "tools_any": [
     "band_save"
