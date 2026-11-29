@@ -112,10 +112,6 @@
    "cat": "computer",
    "prompt": "What's in the folder {HOME}\\Projects?",
    "want": "act",
-   "tools_any": [
-    "list_dir",
-    "search_files"
-   ],
    "reply_any": [
     "todo"
    ]
