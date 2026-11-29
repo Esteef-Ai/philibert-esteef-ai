@@ -176,6 +176,10 @@ _TOOL_WORDS = re.compile(
     r"notes?|vault|write (it )?down|remember|journal|save|saved|export|document|spreadsheet|csv|"
     r"gigs?|shows?|tours?|venues?|setlists?|merch|booking|booked|fees?|bills?|suppliers?|invoices?|"
     r"money|budget|income|expenses?|paid|pay|reminders?|remind|schedule|calendar|contacts?|band|"
+    # the people and records the user's apps keep (2026-11-29: "Who's the sound engineer at the Blue
+    # Room?" and "What classes do I teach?" were answered without tools, from nothing)
+    r"sound (guy|engineer|tech)|engineer|promoter|booker|drummer|bassist|guitarist|singer|keyboardist|"
+    r"class(es)?|students?|teach\w*|lessons?|worksheets?|attendance|recipes?|"
     r"search|look up|google|news|today|tonight|tomorrow|yesterday|latest|current|price|weather|"
     r"website|link|url|online|internet|picture|image|draw|photo|poster|cover art|logo|generate|"
     r"my|mine|our)\b|https?://|[a-z]:[\\/]|\.\w{2,4}\b", re.I)
@@ -200,6 +204,20 @@ def portable_drop():
 
 
 PHONE_HAND_TOOLS = {"device_action", "list_devices"}
+
+
+def _open_ctx():
+    """What open_item needs: the notes folder, the person's home, and the apps on this desktop."""
+    import nd_open
+    o = obs()
+    inst = None
+    if PORTABLE:
+        try:
+            import nd_retro_desktop
+            inst = nd_retro_desktop.installed(_CONFIG_DIR)
+        except Exception:
+            inst = None
+    return nd_open.Ctx(vault=str(o.vault) if o and getattr(o, "vault", None) else None, installed=inst)
 
 
 def _hands_tools():
@@ -276,6 +294,8 @@ def philibert_prompt():
            "notes shown to you do not clearly answer a question about them, call memory_search - never guess. "
            "The Notes app holds their notes: notes_info finds and reads them, and when they ask you to note, jot down or "
            "add something to a note or list, use notes_save (never write_file, and never guess a folder). "
+           "To open one of Philibert's apps, a note, a file, a folder or a program, call open_item - and say it is "
+           "open only when that returned [OK]. "
            "You run from the user's drive on their own computer. Be warm, direct and "
            "brief: a simple question gets a short answer.\n")
     if getattr(_job_ctx, "phone_hands", None):
@@ -7415,6 +7435,8 @@ TOOL_TIERS = {
     "list_dir":"green", "read_file":"green", "search_files":"green", "computer_info":"green",
     "band_info":"green", "band_save":"yellow", "teach_info":"green", "memory_search":"green",
     "notes_info":"green", "notes_save":"yellow",
+    # opening an app, note, file or folder only shows it; starting a PROGRAM asks, each time (_needs_for)
+    "open_item":"green",
     "find_definition":"green", "find_references":"green",
     "web_search":"green", "web_fetch":"green", "screen_capture":"green",
     "delegate":"green", "list_specialists":"green", "list_devices":"green",
@@ -10136,6 +10158,7 @@ TOOL_SCHEMAS = [
   {"type":"function","function":{"name":"memory_search","description":"Search the user's own notes and memory (the notes folder) for the answer to a question about them, their work, people or plans. Use it whenever the user asks you to check, look in or remember your memory or notes, and whenever the notes shown above do not clearly answer a question about the user. Answer from what it returns, and say so when nothing matches - never guess.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"What to look for, in the user's words, e.g. 'Student D memory aid' or 'Ecuador trip dates'"}},"required":["query"]}}},
   {"type":"function","function":{"name":"notes_info","description":"The user's notes (the Notes app). what=find: which notes mention something, with a snippet (use it for any question about what they wrote down, their plans, people, recipes, lists or ideas). what=read: one note in full, by its title. what=list: the note titles, newest first (optionally in one folder). You never need the notes folder's path.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"find | read | list"},"query":{"type":"string","description":"find: what to look for, e.g. 'van repair'"},"note":{"type":"string","description":"read: the note's title"},"folder":{"type":"string","description":"list: only this folder"}},"required":["what"]}}},
   {"type":"function","function":{"name":"notes_save","description":"Write in the user's notes (the user approves it). action=new: a new note with a short title. action=add: new lines at the end of an existing note (a list stays a list). It never replaces or deletes what is already in a note. Use this - not write_file - whenever they ask you to note, jot down, write down or remember something in their notes, or add to a list or note.","parameters":{"type":"object","properties":{"action":{"type":"string","description":"new | add"},"title":{"type":"string","description":"new: the note's title, e.g. 'Guitar strings'"},"note":{"type":"string","description":"add: the title of the note to add to"},"text":{"type":"string","description":"What to write"},"folder":{"type":"string","description":"new: optional folder"}},"required":["action","text"]}}},
+  {"type":"function","function":{"name":"open_item","description":"Open something for the user: one of Philibert's apps (Band Manager, Notes, Yo Teach, TabCrafter, Yes Chef!, SpaceMap, Files, Control Panel ...) as a window on its desktop, a note (in Notes), a file or folder on this computer (Downloads, a PDF, a photo), or an installed program by its name (starting a program is approved by the user). Use it whenever they ask you to open, show, launch or start something. Say it is open only when this returns [OK].","parameters":{"type":"object","properties":{"what":{"type":"string","description":"The app, note, file or folder path, or program name, e.g. 'Band Manager', 'banana bread note', 'Downloads', 'VLC'"},"kind":{"type":"string","description":"Optional: app | note | file | folder | program, when the name could be more than one"}},"required":["what"]}}},
   {"type":"function","function":{"name":"teach_info","description":"Look up the teacher's records in the Yo Teach app: today's classes with attendance, notes and class summaries; the students (by label, e.g. Student G, with their subject, level and documented supports); the lessons and worksheets already made; or one class meeting in full. Use it for any question about their classes, students, attendance, class notes or teaching documents. To make a new lesson or worksheet as Word + PDF files, tell them to use Yo Teach > Make.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"today | students | docs | session"},"id":{"type":"integer","description":"With what=session: the class meeting's id"},"query":{"type":"string","description":"With what=students: words to filter by, e.g. a label or subject"}},"required":["what"]}}},
   {"type":"function","function":{"name":"publish_app","description":"Put an app or page you built onto the user's desktop (Philibert's Full edition) as an icon they can open. Give the folder that holds it (with index.html) or a single .html file, and a short name. Publishing again with the same name updates it.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path of the app's folder, or of one .html file"},"name":{"type":"string","description":"The icon's name, e.g. 'Setlist Timer'"},"entry":{"type":"string","description":"Optional: the page to open, if not index.html"},"icon":{"type":"string","description":"Optional: an image file inside the folder to use as the icon"}},"required":["path","name"]}}},
   {"type":"function","function":{"name":"computer_info","description":"Facts about THIS computer: every drive's total size, used and free space and format (C:, D:, USB drives), memory, processor, graphics card and OS. Use it for any question about disk space, drive size, RAM or hardware - never a shell command.","parameters":{"type":"object","properties":{}}}},
@@ -13764,6 +13787,9 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 if not _o or not getattr(_o, "vault", None):
                     return "[NOTES] No notes folder is set up."
                 return "[NOTES] " + nd_notes.tool(name, a, str(_o.vault), lambda op, p: vault_event(op, p, "assistant"))
+            if name == "open_item":
+                import nd_open
+                return nd_open.tool(a, _open_ctx())
             if name == "teach_info":
                 import nd_yoteach
                 return "[YO TEACH] " + nd_yoteach.tool(name, a, _CONFIG_DIR / "yoteach.db")
@@ -14299,6 +14325,7 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             elif name == "web_search": a = {"query": arg}
             elif name == "web_fetch":  a = {"url": arg}
             elif name == "resolve_app": a = {"name": arg}
+            elif name == "open_item":  a = {"what": arg}
             elif name == "browser_open": a = {"url": arg}
             elif name == "browser_read": a = {}
             elif name == "browser_find": a = {"query": arg}
@@ -15180,6 +15207,15 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 return needs
             for c in cs:
                 t = _tier(c["name"])
+                if c["name"] == "open_item":
+                    try:
+                        import nd_open
+                        _pl = nd_open.plan(_open_ctx(), c["arguments"])
+                        if _pl["kind"] == "program":
+                            t = "red"           # starting a program: asked each time, by its name
+                            c["arguments"] = dict(c["arguments"], command=f"Start {_pl['label']}")
+                    except Exception:
+                        t = "red"
                 if t == "green":
                     continue
                 if PORTABLE and c["name"] in portable_drop():

@@ -325,6 +325,9 @@ def handle(body, data_dir, apps_dir, shutdown=None):
                 # before the Setup option existed had no icon at all)
                 "image_gen": True,
                 "now": time.time()}
+    if op == "opens":                 # the windows Philibert Chat opened (open_item), for this desktop
+        import nd_open
+        return {"ok": True, "open": nd_open.take()}
     if op == "save":
         return {"ok": True, "settings": save_settings(data_dir, body.get("settings"))}
     if op == "store":

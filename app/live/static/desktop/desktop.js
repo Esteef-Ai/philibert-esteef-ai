@@ -773,6 +773,13 @@
     }).catch(function () { msgbox("Unload GPU", "Could not reach Philibert.", "error"); });
   }
 
+  // Philibert Chat's open_item: the app windows and notes it opened, picked up here
+  setInterval(function () {
+    api("/api/desktop", { op: "opens" }).then(function (d) {
+      (d && d.open || []).forEach(function (x) { if (x.note) openNote(x.note); else if (appById(x.app)) open(x.app); });
+    }).catch(function () {});
+  }, 2000);
+
   function openNote(id) {
     var w = open("notes");
     var f = w && w.querySelector("iframe");
