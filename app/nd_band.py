@@ -482,13 +482,21 @@ def tool(name, a, db_path):
                     return f"Unknown list {what!r}. Use one of: overview, " + ", ".join(SCHEMA)
                 rs = rows(con, what)
                 q = str(a.get("query") or "").lower().split()
+                head = ""
                 if q:
-                    rs = [r for r in rs if all(w in json.dumps(r).lower() for w in q)]
+                    hit = [r for r in rs if all(w in json.dumps(r).lower() for w in q)]
+                    # A filter that matches nothing must not read as "you have none" (2026-11-29: the query
+                    # "status=confirmed|hold" matched nothing, and the user was told they had no gigs).
+                    if not hit and rs:
+                        head = (f"Nothing in {what} matched {str(a.get('query'))!r} (the filter is plain words, all of "
+                                f"which must appear). Here are all {len(rs)} {what}:\n")
+                    else:
+                        rs = hit
                 if what == "setlists":
                     return "\n".join(
                         f"#{s['id']} {s['name']}: " + ", ".join(x["title"] for x in setlist(con, s["id"])["songs"])
                         + f" ({setlist(con, s['id'])['total_sec'] // 60} min)" for s in rs[:30]) or "No setlists yet."
-                return "\n".join(_line(what, r, con) for r in rs[:60]) or f"No {what} yet."
+                return (head + "\n".join(_line(what, r, con) for r in rs[:60])) if rs else f"No {what} yet."
             if name == "band_save":
                 t = str(a.get("table") or "")
                 row = dict(a.get("fields") or {})

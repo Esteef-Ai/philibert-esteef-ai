@@ -3577,6 +3577,35 @@ def fs_list_dir(path):
     except Exception as e:
         return f"[List error: {e}]"
 
+def write_would_lose(path, content, replace=False):
+    """Philibert: why writing `content` over `path` is refused, or "" when it is fine.
+
+    Measured 2026-11-29 (behaviour quiz, 14B): asked to add a line to a to-do list, the model rewrote the
+    file with that one line and the other three were gone - and a person approving "write todo.txt" has
+    no way to see that. A write that leaves out most of an existing file's lines is refused unless the
+    person asked for the whole file to be replaced (replace=true). ND's coding loops rewrite files on
+    purpose and have their own checks, so this is Philibert only."""
+    if not PORTABLE or replace:
+        return ""
+    try:
+        p = Path(path)
+        if not p.is_file() or p.stat().st_size > 2_000_000:
+            return ""
+        old = [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except (OSError, UnicodeDecodeError):
+        return ""
+    if not old:
+        return ""
+    new = {l.strip() for l in str(content or "").splitlines() if l.strip()}
+    lost = [l for l in old if l not in new]
+    if len(lost) * 2 <= len(old):
+        return ""
+    return (f"[REFUSED] {p.name} already has {len(old)} lines and this would remove {len(lost)} of them "
+            f"(for example: {lost[0][:60]!r}). Nothing was written. To add or change part of the file use "
+            "edit_file, with old_text = an existing line next to where the change goes. Only if the person "
+            "asked to replace the whole file, call write_file again with replace: true.")
+
+
 def fs_write_file(path, content, mode="w"):
     """Write content to a file, creating directories as needed."""
     try:
@@ -10113,7 +10142,7 @@ TOOL_SCHEMAS = [
   {"type":"function","function":{"name":"find_definition","description":"Jump to where a function, class, or variable is DEFINED in the project (AST-based go-to-definition). Use before changing or calling a symbol to see its real signature/location instead of guessing or reading whole files.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"The symbol name, e.g. get_db or ItemCreate"}},"required":["name"]}}},
   {"type":"function","function":{"name":"find_references","description":"List every file:line that USES a symbol (AST-based find-references). Use before editing a shared function/class/field to see who depends on it, so your change does not silently break callers or tests.","parameters":{"type":"object","properties":{"name":{"type":"string","description":"The symbol name to find usages of"}},"required":["name"]}}},
   {"type":"function","function":{"name":"edit_file","description":"Surgically edit an existing file: replace old_text (must match EXACTLY and be unique) with new_text. Auto-backs-up and syntax-checks. PREFERRED over write_file for changes.","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}},
-  {"type":"function","function":{"name":"write_file","description":"Create a NEW file (or fully overwrite). For changing existing files use edit_file instead.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},
+  {"type":"function","function":{"name":"write_file","description":"Create a NEW file (or fully overwrite). For changing existing files use edit_file instead.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"replace":{"type":"boolean","description":"true only when the person asked to replace the whole of an existing file"}},"required":["path","content"]}}},
   {"type":"function","function":{"name":"run_script","description":"Run a Python script and capture stdout/stderr","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},
   {"type":"function","function":{"name":"web_search","description":"Search the web for current information","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
   {"type":"function","function":{"name":"web_fetch","description":"Fetch and read a web page by URL","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}},
@@ -13860,6 +13889,10 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                             (str((a or {}).get("path") or ""), str(path)))
                         agent_activity(req_id, "warn", "write redirected",
                                        f"-> {Path(path).name}", ok=False)
+                _lose = write_would_lose(path, content, replace=str((a or {}).get("replace")).lower() == "true")
+                if _lose:
+                    log(f"write_file refused: it would remove most of {Path(path).name}", "warn")
+                    return _lose
                 _suite_base()
                 _remember_original(req_id, path)
                 _backup_file(path)
