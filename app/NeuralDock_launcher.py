@@ -9443,7 +9443,8 @@ def change_summary(req_id, tool_calls, wanted_change=False):
         else:
             parts.append(f"{fp.name} (new, {now.count(chr(10)) + (0 if now.endswith(chr(10)) else 1)} lines)")
     if not parts:
-        return "Changed: nothing - no file is different from before this job."
+        # Philibert: plain words (it is not a coding tool, and "job" means nothing to the person)
+        return "No file was changed." if PORTABLE else "Changed: nothing - no file is different from before this job."
     return "Changed: " + ", ".join(parts)
 
 
@@ -11809,8 +11810,11 @@ def run_chat_job(jid, model, messages, workspace, allow_all, approved, agent_mod
             try:
                 _lu = next((m.get("content") for m in reversed(messages or [])
                             if isinstance(m, dict) and m.get("role") == "user"), "")
+                # Philibert is not a coding tool: "add a gig" or "make a list" reads as a code change, and a
+                # Band Manager save then came back "Changed: nothing" (2026-11-29). There the line appears only
+                # when a file write was tried - and then it says what really changed, or that nothing did.
                 _cs = change_summary(jid, result.get("tool_calls") or [],
-                                     wanted_change=_wants_code_change(str(_lu or "")))
+                                     wanted_change=False if PORTABLE else _wants_code_change(str(_lu or "")))
                 if _cs:
                     _reply = _cs + "\n\n" + _reply
             except Exception as _cse:
@@ -20899,7 +20903,7 @@ def _phone_serve(method, sub, body):
             # The job's "Changed: nothing" line is always true here, so it is left out.
             reply = rec.get("reply") or ""
             out["reply"] = PHONE_REFUSED if jid in _phone_refused else \
-                re.sub(r"^Changed: nothing[^\n]*\n+", "", reply).strip()
+                re.sub(r"^(Changed: nothing|No file was changed\.)[^\n]*\n+", "", reply).strip()
         elif rec.get("status") == "error":
             out["error"] = rec.get("error") or "Something went wrong."
         return js(out)

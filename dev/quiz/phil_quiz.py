@@ -10,6 +10,9 @@ and the pretend drive is put back before every item.
     python dev\quiz\phil_quiz.py --selftest                     the scorer on made-up results (no model)
     python dev\quiz\phil_quiz.py --setup-only                   build the pretend drive, start Philibert, stop
     python dev\quiz\phil_quiz.py --drive E:\Philibert --models qwen3.5:4b,qwen3:8b --runs 3
+    python dev\quiz\phil_quiz.py --drive E:\Philibert --name baseline --app-commit 0554ac9 --models qwen3:8b
+        one chunk of a named run: results add to runs\baseline\, finished requests are skipped, and the
+        report covers every chunk so far
     python dev\quiz\phil_quiz.py --ollama http://127.0.0.1:11434 --models qwen3:8b --only band-add-gig,notes-van
     python dev\quiz\phil_quiz.py --report <run folder>          rewrite report.md from results.jsonl
 
@@ -421,15 +424,41 @@ def report(run_dir):
     return run_dir / "report.md"
 
 
+def app_at(commit, run_dir):
+    """Philibert's app/ exactly as it was at a commit, kept in the run folder, so a run done in chunks over
+    several days measures one version even while app/ changes."""
+    dst = run_dir / f"app_{commit}"
+    if not (dst / "app" / "NeuralDock_launcher.py").exists():
+        import zipfile
+        tmp = run_dir / f"app_{commit}.zip"
+        subprocess.run(["git", "-C", str(REPO), "archive", "--format=zip", "-o", str(tmp), commit, "app"], check=True)
+        with zipfile.ZipFile(tmp) as z:
+            z.extractall(dst)
+        tmp.unlink()
+    return dst / "app"
+
+
 def run(args):
+    global APP
     items = json.loads(ITEMS.read_text(encoding="utf-8"))["items"]
     if args.only:
         want = set(args.only.split(","))
         items = [i for i in items if i["id"] in want]
-    run_dir = RUNS / datetime.now().strftime("%Y-%m-%d_%H%M")
+    run_dir = RUNS / (args.name or datetime.now().strftime("%Y-%m-%d_%H%M"))
     run_dir.mkdir(parents=True, exist_ok=True)
+    app_label = "app/ as it is"
+    if args.app_commit:
+        APP, app_label = app_at(args.app_commit, run_dir), f"app/ at {args.app_commit}"
+    for old in ("data", "Home", "seed"):             # a fresh pretend drive for every chunk
+        shutil.rmtree(run_dir / old, ignore_errors=True)
     build_drive(run_dir)
-    print(f"pretend drive: {run_dir}", flush=True)
+    print(f"pretend drive: {run_dir}  ({app_label})", flush=True)
+    done = set()
+    if (run_dir / "results.jsonl").exists():
+        for line in open(run_dir / "results.jsonl", encoding="utf-8"):
+            if line.strip():
+                r = json.loads(line)
+                done.add((r["model"], r["run"], r["id"]))
     ollama_proc = None
     ollama_exe = None
     python = args.python
@@ -485,11 +514,13 @@ def run(args):
                     if (RUNS / "STOP").exists():
                         print("STOP file found - stopping", flush=True)
                         return
+                    if (model, r, item["id"]) in done:     # finished in an earlier chunk of this run
+                        continue
                     reset_drive(run_dir)
                     rec = phil.ask(model, item)
                     checks = score(item, rec, run_dir)
                     passed = all(ok for _, ok, _ in checks)
-                    row = {"model": model, "run": r, "id": item["id"], "passed": passed,
+                    row = {"model": model, "run": r, "id": item["id"], "passed": passed, "app": app_label,
                            "checks": [[c, ok, d] for c, ok, d in checks], **rec}
                     with open(run_dir / "results.jsonl", "a", encoding="utf-8") as f:
                         f.write(json.dumps(row, default=str) + "\n")
@@ -550,7 +581,10 @@ def selftest():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", default="qwen3.5:4b,qwen3:8b,qwen3:14b")
-    ap.add_argument("--runs", type=int, default=3)
+    ap.add_argument("--runs", type=int, default=1)
+    ap.add_argument("--name", help="a run folder to add to (runs\\<name>): run one model at a time, stop and "
+                                   "go on later; what is already in its results is skipped")
+    ap.add_argument("--app-commit", help="run Philibert's app/ as it was at this commit (keeps a chunked run on one version)")
     ap.add_argument("--only", help="comma-separated item ids")
     ap.add_argument("--drive", help="a Philibert folder whose own Ollama and models to use, e.g. E:\\Philibert")
     ap.add_argument("--ollama", default="http://127.0.0.1:11434", help="an Ollama already running")
