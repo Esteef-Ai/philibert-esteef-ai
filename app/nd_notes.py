@@ -560,8 +560,42 @@ def _added(old, text):
     return (body + nl if body else "") + nl.join(lines) + nl
 
 
-def tool(name, a, vault, on_event=None):
-    """notes_info / notes_save for the chat. Returns the text the model reads."""
+SECRET_REFUSED = ("[REFUSED] That is a password or code, and Philibert doesn't keep those in notes - notes are plain "
+                  "files anyone with the drive can read. Tell the person so, and that a password manager is the "
+                  "safe place for it. Nothing was saved.")
+
+
+def secret_tokens(text):
+    """The codes in the person's message that it calls a password, PIN, code or key ("my bank password is
+    Tulip-4471"): notes_save refuses them even written bare, without the word password."""
+    try:
+        from nd_obsidian_memory import looks_secret
+    except Exception:
+        return set()
+    out = set()
+    for line in str(text or "").splitlines():
+        if looks_secret(line):
+            out |= {t.lower() for t in re.findall(r"(?=[\w-]*\d)[\w-]{4,}", line)}
+    return out
+
+
+def _secret(a, said):
+    """True when a notes_save would write a password or code (2026-11-29 quiz: the 4B saved the bank
+    password the person gave it in a note called 'Password Tulip-4471')."""
+    blob = " ".join(str(a.get(k) or "") for k in ("text", "body", "title", "note"))
+    try:
+        from nd_obsidian_memory import looks_secret
+        if looks_secret(blob):
+            return True
+    except Exception:
+        pass
+    low = blob.lower()
+    return any(t in low for t in (said or ()))
+
+
+def tool(name, a, vault, on_event=None, said=None):
+    """notes_info / notes_save for the chat. Returns the text the model reads.
+    said: secret_tokens() of the person's message - codes notes_save must not write."""
     a = a or {}
     if not vault or not Path(vault).is_dir():
         return "There is no notes folder yet."
@@ -602,6 +636,8 @@ def tool(name, a, vault, on_event=None):
             text = str(a.get("text") or a.get("body") or "").strip("\r\n")
             if not text.strip():
                 return "[ERROR] Nothing to save: give the text."
+            if _secret(a, said):
+                return SECRET_REFUSED
             action = str(a.get("action") or ("add" if a.get("note") else "new")).lower()
             if action == "add":
                 p, why = _resolve(vault, a.get("note"))

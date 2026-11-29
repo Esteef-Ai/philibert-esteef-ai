@@ -13361,7 +13361,19 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             log(f"App guides skipped: {_ge}", "warn")
     if routing:
         system_content += roster_prompt()
-    if not agent_mode:
+    if PORTABLE:
+        # Philibert has no "turn tools on" for these: ND's [NEEDS TOOLS] rule below made the models answer
+        # "[NEEDS TOOLS] I'd capture a screenshot" (2026-11-29 quiz) - a button that could never help. Say it plainly.
+        system_content += (
+            "\n\nWHAT PHILIBERT'S CHAT CANNOT DO, whatever any list above says: see the screen, click or type on it, "
+            "run commands, install or uninstall programs, change the volume or the computer's settings, delete "
+            "files, post on the Group Board, send emails or messages, or set an alarm that goes off at a time"
+            + ("" if "generate_image" not in portable_drop() else
+               ", or make pictures (Image Generation isn't set up on this computer)") +
+            ". When asked for one of these, say so plainly in a sentence or two and offer what you can do "
+            "instead - open the right app with open_item, write a note, draft the text. Never write a script or a "
+            "file to get around it, never say it is done, and never answer with a marker like [NEEDS TOOLS].\n")
+    if not agent_mode and not PORTABLE:
         # The preamble above claims shell, screen capture and mouse control
         # unconditionally, and on this path none of those tools exist. Correct
         # it here rather than leaving the model to guess which half is true.
@@ -13804,7 +13816,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 _o = obs()
                 if not _o or not getattr(_o, "vault", None):
                     return "[NOTES] No notes folder is set up."
-                return "[NOTES] " + nd_notes.tool(name, a, str(_o.vault), lambda op, p: vault_event(op, p, "assistant"))
+                return "[NOTES] " + nd_notes.tool(name, a, str(_o.vault), lambda op, p: vault_event(op, p, "assistant"),
+                                                  said=nd_notes.secret_tokens(_last_user))
             if name == "open_item":
                 import nd_open
                 return nd_open.tool(a, _open_ctx())
