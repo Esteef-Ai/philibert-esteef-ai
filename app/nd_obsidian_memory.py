@@ -94,6 +94,26 @@ MEMORY_CATEGORIES = [
 
 DEFAULT_BUDGET = 12000          # characters, not tokens (~3k tokens)
 MARKER_KEY = "nd_generated"     # front-matter flag proving ND wrote a note
+
+# Never kept as a memory, whoever asks: passwords, codes, keys, card and account numbers. On 2026-11-29 a chat
+# was told "my bank password is ...", said it would not store it - and the automatic memory step saved it.
+# Errs on the side of leaving a fact out ("prefers a password manager" is dropped too).
+_SECRET_WORDS = re.compile(
+    r"\b(pass ?words?|passcodes?|passphrases?|pins?|pin (?:code|number)s?|pwd|api[ _-]?keys?|secret keys?|"
+    r"secrets?|tokens?|private keys?|security codes?|cvv|cvc|card numbers?|credit cards?|debit cards?|"
+    r"account numbers?|routing numbers?|sort codes?|iban|ssn|social security|seed phrases?|"
+    r"recovery (?:codes?|phrases?|keys?)|one[- ]time codes?|otp|2fa|log ?ins?)\b", re.I)
+_SECRET_SHAPES = re.compile(
+    r"(?:\d[ -]?){13,19}"                                     # a card number
+    r"|\b\d{3}-\d{2}-\d{4}\b"                                # a US social security number
+    r"|\b(?:sk-|ghp_|github_pat_|xox[abp]-|AKIA|AIza)[A-Za-z0-9_-]{8,}"   # well-known key prefixes
+    r"|(?=[A-Za-z0-9+/=_-]{32,})(?=\S*\d)(?=\S*[A-Za-z])[A-Za-z0-9+/=_-]{32,}")   # a long key-like string
+
+
+def looks_secret(text) -> bool:
+    """True for anything that must never be kept as a memory."""
+    t = str(text or "")
+    return bool(_SECRET_WORDS.search(t) or _SECRET_SHAPES.search(t))
 STOPWORDS = {
     "the", "and", "for", "you", "your", "with", "that", "this", "have", "has",
     "was", "are", "but", "not", "can", "get", "got", "how", "what", "when",
@@ -341,6 +361,7 @@ class ObsidianMemory:
         return {"written": written, "removed": removed, "skipped": skipped}
 
     def _save_json_fallback(self, mem: dict) -> dict:
+        mem = {c: [f for f in (v or []) if not looks_secret(f)] if isinstance(v, list) else v for c, v in mem.items()}
         try:
             self.json_file.parent.mkdir(parents=True, exist_ok=True)
             self.json_file.write_text(
@@ -376,6 +397,9 @@ class ObsidianMemory:
         """One fact -> one note. Returns the path, or None if refused."""
         fact = str(fact).strip()
         if not fact or not self.available:
+            return None
+        if looks_secret(fact):
+            self.last_error = "not kept: it looks like a password, code, key or card number"
             return None
         self.ensure_memory_dir()
         category = (category or "facts").strip().lower()

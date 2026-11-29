@@ -17489,6 +17489,8 @@ def extract_memory_from_conversation(model, messages):
         "hardware (hardware/OS/GPU info), "
         "people (names mentioned), "
         "facts (any other useful facts about the user). "
+        "Never include a password, PIN, code, key, token, or card, account or ID number, even if the "
+        "user asks you to remember it. "
         "Each key maps to a list of short strings (max 10 words each). "
         "Return valid JSON only, no explanation.\n\nCONVERSATION:\n" + convo
     )
@@ -17506,10 +17508,15 @@ def extract_memory_from_conversation(model, messages):
             extracted = json.loads(json_match.group())
             # Filter: only keep strings in lists
             result = {}
+            try:
+                from nd_obsidian_memory import looks_secret
+            except Exception:
+                looks_secret = lambda s: True     # noqa: E731 - can't check, so keep nothing
             for cat in MEMORY_CATEGORIES:
                 items = extracted.get(cat, [])
                 if isinstance(items, list):
-                    result[cat] = [str(i)[:100] for i in items if i]
+                    # passwords, codes, keys and card numbers are never kept, whatever the model returned
+                    result[cat] = [str(i)[:100] for i in items if i and not looks_secret(i)]
             return result
     except Exception as e:
         log(f"Memory extraction failed: {e}", "warn")
