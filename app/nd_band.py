@@ -441,6 +441,11 @@ def export_zip(con):
     return buf.getvalue()
 
 
+def _contact(con, cid):
+    c = con.execute("SELECT name, role, phone, email FROM contacts WHERE id = ?", (cid,)).fetchone() if cid else None
+    return (f" | contact: {c[0]}" + "".join(f", {x}" for x in c[1:] if x)) if c else ""
+
+
 def _line(t, r, con):
     def venue(vid):
         v = con.execute("SELECT name FROM venues WHERE id = ?", (vid,)).fetchone() if vid else None
@@ -448,9 +453,14 @@ def _line(t, r, con):
     if t == "gigs":
         return (f"#{r['id']} {r['date']} {r.get('title') or ('Gig at ' + (venue(r.get('venue_id')) or 'TBA'))}"
                 f" [{r.get('status')}] venue_id={r.get('venue_id')} fee={r.get('fee')} set={r.get('set_time') or '-'}"
-                f" load_in={r.get('load_in') or '-'}" + (f" notes: {r['notes'][:80]}" if r.get("notes") else ""))
+                f" load_in={r.get('load_in') or '-'}" + (f" notes: {r['notes'][:80]}" if r.get("notes") else "")
+                + _contact(con, r.get("contact_id") or (con.execute("SELECT contact_id FROM venues WHERE id = ?",
+                                                                    (r.get("venue_id") or 0,)).fetchone() or [None])[0]))
     keep = [c for c in SCHEMA[t] if r.get(c) not in (None, "")]
-    return f"#{r['id']} " + ", ".join(f"{c}={str(r[c])[:80]}" for c in keep)
+    out = f"#{r['id']} " + ", ".join(f"{c}={str(r[c])[:80]}" for c in keep)
+    if t == "venues":       # who it is, not a number to look up (2026-11-29: the Blue Room's sound engineer was "contact_id=1")
+        out += _contact(con, r.get("contact_id"))
+    return out
 
 
 def tool(name, a, db_path):

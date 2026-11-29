@@ -729,6 +729,16 @@ def tool(name, a, db_path):
                                  f"{len(s['notes'])} notes, absent: {', '.join(absent) or 'nobody'}"
                                  + (f"\n  summary: {s['summary']}" if s.get("summary") else ""))
                 return "\n".join(lines)
+            if what == "classes":
+                # every class, not only today's (2026-11-29: "What classes do I teach?" had nothing to call)
+                out = []
+                for c in today(con)["classes"]:
+                    when = ((c.get("days") or "every day") + (" " + c["start_time"] if c.get("start_time") else "")
+                            + ("-" + c["end_time"] if c.get("end_time") else ""))
+                    out.append(f"- {c['name']}" + (f" ({c['subject']})" if c.get("subject") else "") + f": {when}"
+                               + (f", room {c['room']}" if c.get("room") else "") + f", {len(c['students'])} students"
+                               + (" - meets today" if c["today"] else "") + f" [class #{c['id']}]")
+                return "\n".join(out) or "No classes yet."
             if what == "students":
                 q = str(a.get("query") or "").lower()
                 out = []
@@ -742,7 +752,7 @@ def tool(name, a, db_path):
                                  f"({d['kind']}) {d['docx']}" for d in rows(con, "docs")[:30]) or "No documents yet."
             if what == "session" and a.get("id"):
                 return session_text(session(con, int(a["id"])))
-            return "Ask for: today | students | docs | session (with id)."
+            return "Ask for: classes | today | students | docs | session (with id)."
         finally:
             con.close()
 
