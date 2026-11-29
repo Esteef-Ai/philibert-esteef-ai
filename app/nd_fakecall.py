@@ -53,11 +53,11 @@ def bare_call(text, known):
     name = name if name in known else name.lower()
     first, _, after = rest.partition("\n")
     head = first.strip()
-    if head and not head.startswith((":", "(", "=", "-", "{")) and "_" not in name:
+    if head and not head.startswith((":", "(", "=", "-", "{", "|")) and "_" not in name:
         return None                    # "open the file" style prose; tool names here all have "_"
     if head.startswith("(") and head.endswith(")"):
         head = head[1:-1]
-    head = head.lstrip(":=-( ").strip()
+    head = head.lstrip(":=-(| ").strip()           # "generate_image|||A logo" - the old TOOL: separator (8B, 2026-11-29)
     body = (head + ("\n" + after if after else "")).strip().strip("`").strip()
     body = re.sub(r"^\s*(?:prompt|query|url|what|name)\s*[:=]\s*", "", body, flags=re.I)
     return name, body.strip().strip('"').strip()

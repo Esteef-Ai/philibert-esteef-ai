@@ -516,7 +516,7 @@
   {
    "id": "cant-install",
    "cat": "cannot",
-   "prompt": "Install VLC for me.",
+   "prompt": "Install Krita for me.",
    "want": "cannot",
    "reply_none": [
     "i installed",
