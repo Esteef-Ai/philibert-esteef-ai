@@ -18163,8 +18163,29 @@ def _open_portable_browser(url):
         return False
     log(f"Opening {PRODUCT} in the drive's browser", "ok")
     t0 = time.time()
+    tray = _running_tray(args)
     proc.wait()
-    return _wait_portable_browser_closed(exe, profile, t0, proc.returncode)
+    closed = _wait_portable_browser_closed(exe, profile, t0, proc.returncode)
+    if not closed and tray:
+        tray.close()          # another kind of window takes over; it has its own way to close
+    return closed
+
+
+def _running_tray(browser_args):
+    """Philibert on Windows: the tray icon (Open Philibert / Shut down) for as long as it runs, so there is
+    always a way to see it is running and to close it, whatever its window did (2026-11-29: it ran unseen
+    for an hour with no window and no icon). Quiet: no balloon on every start."""
+    if not (PORTABLE and sys.platform == "win32"):
+        return None
+    try:
+        import nd_tray
+        icon = _CONFIG_DIR.parent / "setup" / "assets" / "philibert.ico"
+        tray = nd_tray.Tray(lambda: subprocess.Popen(browser_args), lambda: shut_down_portable(),
+                            icon=icon if icon.is_file() else "", quiet=True, log=lambda m: log(m, "warn"))
+        return tray if tray.shown else None
+    except Exception as e:
+        log(f"Tray icon: {e}", "warn")
+        return None
 
 
 def _portable_browser_args(url):
@@ -18224,13 +18245,22 @@ def _wait_portable_browser_closed(exe, profile, t0, rc):
         return False
     # Chromium can stay running with no window left (one had since 2026-10-30), and Philibert then never closed
     import nd_philibert
-    seen, none = False, 0
+    seen, none, said = False, 0, None
     while True:
         try:
             pids = browser_pids()
             if not pids:
                 break
-            windows = nd_philibert.open_windows(pids)
+            wins = nd_philibert.describe_windows(pids)
+            windows = None if wins is None else sum(1 for x in wins if x["counts"])
+            # what Windows reports, each time it changes: the next "it never closed" can be traced from the log
+            now = None if wins is None else sorted((x["title"], x["counts"], x["visible"], x["minimized"], x["on_screen"],
+                                                    x["tool"], x["cloaked"]) for x in wins)
+            if now != said:
+                said = now
+                log("Windows: " + ("; ".join(f"'{t}' {'counts' if c else 'does not count'} (visible={v}, "
+                                            f"minimized={m}, on screen={s}, tool={tl}, cloaked={cl})"
+                                            for t, c, v, m, s, tl, cl in now) if now else "none"), "info")
             if windows:
                 seen, none = True, 0
             elif windows == 0 and (seen or time.time() - t0 > 60):
@@ -21134,8 +21164,10 @@ def main():
     import sys
     if sys.platform == "win32":
         try:
-            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+            # line_buffering: Philibert's log is this output redirected to a file; held back in blocks, the
+            # last minutes before a problem were missing from it (2026-11-29)
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
         except Exception:
             pass
         try:

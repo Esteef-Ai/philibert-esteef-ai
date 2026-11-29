@@ -7,6 +7,7 @@ Windows only. The icon is a small PowerShell NotifyIcon (Philibert already uses 
 file dialogs, so nothing new is installed); it says what was clicked on its output, one word a line.
 
     tray = nd_tray.Tray(on_open, on_quit, icon=path)   # shows the icon
+    nd_tray.Tray(..., quiet=True)                      # no balloon: the icon is there whenever it runs
     tray.close()                                       # takes it away
 (the icon also goes by itself when Philibert's process ends)
 """
@@ -30,7 +31,7 @@ $q.Add_Click({ $out.WriteLine('quit'); $out.Flush(); $n.Visible = $false; [Syste
 $n.ContextMenuStrip = $m
 $n.Add_MouseDoubleClick({ $out.WriteLine('open'); $out.Flush() })
 $n.Visible = $true
-$n.ShowBalloonTip(8000, 'Philibert is still running', $env:ND_TRAY_SAY, [System.Windows.Forms.ToolTipIcon]::Info)
+if (-not $env:ND_TRAY_QUIET) { $n.ShowBalloonTip(8000, 'Philibert is still running', $env:ND_TRAY_SAY, [System.Windows.Forms.ToolTipIcon]::Info) }
 # gone with Philibert, even when it ends without taking the icon away (a crash)
 $owner = [int]$env:ND_TRAY_OWNER
 $t = New-Object System.Windows.Forms.Timer; $t.Interval = 1500
@@ -42,7 +43,7 @@ $n.Dispose()
 
 
 class Tray:
-    def __init__(self, on_open, on_quit, icon="", say="", log=lambda m: None):
+    def __init__(self, on_open, on_quit, icon="", say="", log=lambda m: None, quiet=False):
         self.proc = None
         if sys.platform != "win32":
             return
@@ -54,7 +55,8 @@ class Tray:
         except OSError:
             pass
         env = {**os.environ, "ND_TRAY_ICON": str(icon or ""), "ND_TRAY_OWNER": str(os.getpid()), "ND_TRAY_STOP": self.stop,
-               "ND_TRAY_SAY": say or "Right-click this icon to open Philibert again or to shut it down."}
+               "ND_TRAY_SAY": say or "Right-click this icon to open Philibert again or to shut it down.",
+               "ND_TRAY_QUIET": "1" if quiet else ""}
         try:
             self.proc = subprocess.Popen(
                 ["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", _PS],

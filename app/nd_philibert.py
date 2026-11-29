@@ -604,26 +604,62 @@ def stop_drive_processes(runtime, keep_pids=(), keep_names=()):
     return names
 
 
-def open_windows(pids):
-    """How many visible windows these processes have, or None where that can't be told (not Windows)."""
+def describe_windows(pids):
+    """Every titled top-level window of these processes, as Windows sees it: [{title, visible, minimized,
+    on_screen, tool, cloaked, counts}]. counts = a window the person can find; None where that can't be told.
+
+    Visible is not enough (2026-11-29): Philibert ran for an hour with its window gone from the screen and the
+    taskbar while Chromium still had a window Windows called visible, so the watch never saw it close and the
+    tray icon never showed. A window that counts is visible and either minimized (it has a taskbar button) or
+    on a monitor, is not a tool window (no taskbar button), and is not hidden by its own program (cloaked by
+    the app). Cloaked by the shell = on another virtual desktop: still open, the person can switch to it."""
     if sys.platform != "win32":
         return None
     import ctypes
     from ctypes import wintypes as w
     u = ctypes.WinDLL("user32")
-    u.GetWindowTextLengthW.argtypes = (w.HWND,)
-    u.IsWindowVisible.argtypes = (w.HWND,)
-    u.GetWindowThreadProcessId.argtypes = (w.HWND, ctypes.POINTER(w.DWORD))
-    pids, count = set(pids), [0]
+    for f, args in (("GetWindowTextLengthW", (w.HWND,)), ("GetWindowTextW", (w.HWND, w.LPWSTR, ctypes.c_int)),
+                    ("IsWindowVisible", (w.HWND,)), ("IsIconic", (w.HWND,)), ("GetWindowRect", (w.HWND, ctypes.POINTER(w.RECT))),
+                    ("GetWindowLongW", (w.HWND, ctypes.c_int)), ("MonitorFromRect", (ctypes.POINTER(w.RECT), w.DWORD)),
+                    ("GetWindowThreadProcessId", (w.HWND, ctypes.POINTER(w.DWORD)))):
+        getattr(u, f).argtypes = args
+    u.MonitorFromRect.restype = w.HANDLE
+    try:
+        dwm = ctypes.WinDLL("dwmapi")
+    except OSError:
+        dwm = None
+    pids, out = set(pids), []
 
     def each(h, _):
         owner = w.DWORD()
         u.GetWindowThreadProcessId(h, ctypes.byref(owner))
-        if owner.value in pids and u.IsWindowVisible(h) and u.GetWindowTextLengthW(h) > 0:
-            count[0] += 1
+        n = u.GetWindowTextLengthW(h)
+        if owner.value not in pids or n <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(h, buf, n + 1)
+        r = w.RECT()
+        u.GetWindowRect(h, ctypes.byref(r))
+        cloaked = w.DWORD(0)
+        if dwm:
+            dwm.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))   # DWMWA_CLOAKED
+        visible, minimized = bool(u.IsWindowVisible(h)), bool(u.IsIconic(h))
+        sized = r.right - r.left > 0 and r.bottom - r.top > 0
+        on_screen = sized and bool(u.MonitorFromRect(ctypes.byref(r), 0))                     # MONITOR_DEFAULTTONULL
+        tool = bool(u.GetWindowLongW(h, -20) & 0x80)                                           # WS_EX_TOOLWINDOW
+        out.append({"title": buf.value[:60], "visible": visible, "minimized": minimized, "on_screen": on_screen,
+                    "tool": tool, "cloaked": cloaked.value, "rect": (r.left, r.top, r.right, r.bottom),
+                    "counts": visible and not tool and not (cloaked.value & 1) and (minimized or on_screen)})
         return True
     u.EnumWindows(ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)(each), 0)
-    return count[0]
+    return out
+
+
+def open_windows(pids):
+    """How many windows of these processes the person can find (see describe_windows), or None where that
+    can't be told (not Windows)."""
+    wins = describe_windows(pids)
+    return None if wins is None else sum(1 for x in wins if x["counts"])
 
 
 def handle(path, body, log=None):
