@@ -980,7 +980,7 @@
   }
 
   function controlPanel(body, el, opts) {
-    var tabs = [["themes", "Themes"], ["wallpaper", "Wallpaper"], ["you", "You"], ["icon", "Icon"], ["saver", "Screen Saver"], ["sounds", "Sounds"], ["about", "About"]];
+    var tabs = [["themes", "Themes"], ["wallpaper", "Wallpaper"], ["you", "You"], ["ask", "Ask First"], ["icon", "Icon"], ["saver", "Screen Saver"], ["sounds", "Sounds"], ["about", "About"]];
     var cur = opts.tab || "themes", draft = Object.assign({}, st.settings);
     // You: the name Philibert calls you, the Internet switch, and the band's currency and
     // measurements. They live with the app (config) and in the band file, not desktop.json.
@@ -993,6 +993,13 @@
       youWas = JSON.stringify(you);
       if (cur === "you") draw();
     });
+    // Ask First: which kinds of action Philibert asks about before doing them (nd_asks on the server)
+    var asks = null, asksWas = null;
+    api("/api/asks", { op: "get" }).then(function (d) {
+      asks = (d && d.kinds) || [];
+      asksWas = JSON.stringify(asks);
+      if (cur === "ask") draw();
+    }).catch(function () { asks = []; if (cur === "ask") draw(); });
     // Icon: the picture Philibert's desktop shortcut wears (setup/assets/icons on the drive)
     var ico = null, icoPick = null, icoMake = false, icoMsg = "";
     api("/api/desktop", { op: "icons" }).then(function (d) {
@@ -1039,6 +1046,15 @@
           '<div class="field"><label>Measurements: <select data-you="units">' + Object.keys(UNITS).map(function (u) {
             return '<option value="' + u + '"' + (u === you.units ? " selected" : "") + ">" + UNITS[u] + "</option>"; }).join("") + "</select></label></div>" +
           '<div class="field">The Band Manager and the chat use these.</div>';
+      } else if (cur === "ask") {
+        if (!asks) { panel.innerHTML = "<div>Loading...</div>"; return; }
+        panel.innerHTML = '<div class="field">Ask me before Philibert:</div>' + asks.map(function (a) {
+            return '<div class="field" style="margin-left:10px"><label><input type="checkbox" data-ask="' + esc(a.id) + '"' +
+                   (a.on ? " checked" : "") + "> " + esc(a.label) + "</label></div>";
+          }).join("") +
+          '<div class="field" style="margin-top:10px">Unticked, Philibert goes ahead and tells you what it did.</div>' +
+          '<div class="field">Either way it never deletes your files, publishing always asks, and anything that ' +
+          "would harm this computer is refused.</div>";
       } else if (cur === "icon") {
         if (!ico) { panel.innerHTML = "<div>Loading...</div>"; return; }
         var sc = ico.shortcut, picked = ico.icons.filter(function (x) { return x.id === icoPick; })[0];
@@ -1111,6 +1127,8 @@
     body.addEventListener("change", function (ev) {
       var y = ev.target.dataset.you;
       if (y && you) { you[y] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value; return; }
+      var ak = ev.target.dataset.ask;
+      if (ak && asks) { asks.forEach(function (a) { if (a.id === ak) a.on = ev.target.checked; }); return; }
       var k = ev.target.dataset.k;
       if (!k) return;
       draft[k] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
@@ -1129,6 +1147,13 @@
         jobs.push(api("/api/set_config", { user_name: String(you.user_name || "").trim().slice(0, 40), online: !!you.online }));
         jobs.push(api("/api/band", { op: "settings_save", settings: { currency: you.currency, units: you.units } }));
         youWas = JSON.stringify(you);
+      }
+      if (asks && JSON.stringify(asks) !== asksWas) {
+        var ab = {};
+        asks.forEach(function (a) { ab[a.id] = !!a.on; });
+        jobs.push(api("/api/asks", { op: "set", ask_before: ab }).then(function (r) {
+          if (r && r.kinds) { asks = r.kinds; asksWas = JSON.stringify(asks); if (cur === "ask") draw(); }
+        }));
       }
       if (ico && icoPick && (icoPick !== ico.current || icoMake)) {
         jobs.push(api("/api/desktop", { op: "icon_set", id: icoPick, create: icoMake }).then(function (r) {

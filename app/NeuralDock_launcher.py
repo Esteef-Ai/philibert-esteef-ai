@@ -15256,6 +15256,15 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                         t = "red"
                 if t == "green":
                     continue
+                if PORTABLE:
+                    # Control Panel > Ask First: the person switched off asking for this kind (nd_asks)
+                    try:
+                        import nd_asks
+                        if nd_asks.skip(_config, c["name"], program=(c["name"] == "open_item" and t == "red")):
+                            log(f"Not asking for {c['name']} - switched off in Control Panel > Ask First", "info")
+                            continue
+                    except Exception as _ae:
+                        log(f"ask-first check skipped: {_ae}", "warn")
                 if PORTABLE and c["name"] in portable_drop():
                     continue        # refused when it runs: never ask anyone to approve it
                                     # (each Approve came back "not available" - a loop of asks)
@@ -20281,6 +20290,24 @@ class Handler(BaseHTTPRequestHandler):
                 log("=== Deep check complete ===", "ok")
             threading.Thread(target=_deep_check, daemon=True).start()
             self.send_json({"ok": True})
+
+        elif path == "/api/asks":
+            # Control Panel > Ask First. Same-site only, like /api/set_config: a page on another site
+            # must not be able to stop Philibert asking.
+            _origin = self.headers.get("Origin")
+            if _origin and urllib.parse.urlparse(_origin).netloc != self.headers.get("Host"):
+                self.send_json({"ok": False, "msg": "refused: another site"}, 403)
+                return
+            import nd_asks
+            if body.get("op") == "set":
+                if not self.is_local():     # a paired phone can't switch off asking on the computer
+                    self.send_json({"ok": False, "msg": "Ask First is changed on the computer itself."}, 403)
+                    return
+                _config["ask_before"] = nd_asks.clean(body.get("ask_before"))
+                save_config()
+                log("Ask First: " + ", ".join(k for k, v in _config["ask_before"].items() if not v) + " no longer asked"
+                    if not all(_config["ask_before"].values()) else "Ask First: everything is asked", "info")
+            self.send_json({"ok": True, "kinds": nd_asks.listing(_config)})
 
         elif path == "/api/memory":
             action = body.get("action", "get")
