@@ -336,7 +336,7 @@ PHONE_HELP_JS = [
 APP_ADDONS = [(CHATREF_BOTH, "chatref"), (CODEICON_APP, "nd_codelaunch|openCode"), (DESKTOP_REMOVE, "removeIcons"),
               (FEEDBACK_REPLIES_PY, "nd_feedback_replies"), (FEEDBACK_REPLIES_JS, "PhilFeedback"),
               (FEEDBACK_REPLIES_HTML, "feedback_replies"), (FEEDBACK_REPLIES_DESKTOP, "feedbackNews"),
-              (DESKTOP_TRASH_PY, "nd_desktop_trash"), (DESKTOP_TRASH_JS, "app_trash_list"), (DESKTOP_FOLDERS, "PhilFolders"),
+              (DESKTOP_TRASH_PY, "nd_desktop_trash"), (DESKTOP_TRASH_JS, "app_trash_list"), (DESKTOP_FOLDERS, "function deskApps"),
               (IMAGEGEN_ENGINE_PY, "nd_imagegen_engine"), (IMAGEGEN_ENGINE_HTML, "images_engine"),
               (IMAGEGEN_ENGINE_JS, "PhilSeed"), (PHONE_HELP_PY, "nd_phone_help"), (PHONE_HELP_JS, "phone-help")]
 
