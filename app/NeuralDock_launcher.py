@@ -274,6 +274,8 @@ def philibert_prompt():
            "and the lessons and worksheets made there - use teach_info when they ask about those. "
            "The user's notes and memory are searchable: when they ask you to check your memory or notes, or the "
            "notes shown to you do not clearly answer a question about them, call memory_search - never guess. "
+           "The Notes app holds their notes: notes_info finds and reads them, and when they ask you to note, jot down or "
+           "add something to a note or list, use notes_save (never write_file, and never guess a folder). "
            "You run from the user's drive on their own computer. Be warm, direct and "
            "brief: a simple question gets a short answer.\n")
     if getattr(_job_ctx, "phone_hands", None):
@@ -7412,6 +7414,7 @@ def _written_paths(rows):
 TOOL_TIERS = {
     "list_dir":"green", "read_file":"green", "search_files":"green", "computer_info":"green",
     "band_info":"green", "band_save":"yellow", "teach_info":"green", "memory_search":"green",
+    "notes_info":"green", "notes_save":"yellow",
     "find_definition":"green", "find_references":"green",
     "web_search":"green", "web_fetch":"green", "screen_capture":"green",
     "delegate":"green", "list_specialists":"green", "list_devices":"green",
@@ -10131,6 +10134,8 @@ TOOL_SCHEMAS = [
   {"type":"function","function":{"name":"band_info","description":"Look up the user's band records in the Band Manager: their gigs, tours, venues, contacts, suppliers, songs, setlists, merch, money, bills and reminders, or an overview (next gigs, what is due, bills to pay, tours, the year's money and its currency). Use it for any question about gigs, tours, bookings, setlists, songs, venues, suppliers, bills, merch stock or band money. For one tour's gigs and totals give what=tours and its id.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"overview | gigs | tours | venues | contacts | suppliers | songs | setlists | merch | money | bills | reminders"},"id":{"type":"integer","description":"With what=tours: one tour in detail"},"query":{"type":"string","description":"Optional words to filter by, e.g. a venue or song name"}},"required":["what"]}}},
   {"type":"function","function":{"name":"band_save","description":"Add or change a record in the user's Band Manager (the user approves it). table: gigs | tours | venues | contacts | suppliers | songs | setlists | merch | money | bills | reminders. fields: the values - gigs {date YYYY-MM-DD, venue_id, tour_id, title, status idea|hold|confirmed|played|cancelled, fee, load_in HH:MM, set_time HH:MM, set_length minutes, notes}; tours {name, starts, ends}; suppliers {name, kind, person, phone, email, website}; bills {what, supplier_id, amount, due, category, tour_id, gig_id, paid 0|1 - paying books the expense in money}; venues {name, address, city, capacity}; contacts {name, role, phone, email}; songs {title, key, bpm, length_sec}; merch {name, variant, price, stock}; money {date, kind income|expense, amount, category, gig_id}; reminders {text, due}. Give id to change an existing record. Look ids up with band_info first.","parameters":{"type":"object","properties":{"table":{"type":"string"},"fields":{"type":"object"},"id":{"type":"integer"}},"required":["table","fields"]}}},
   {"type":"function","function":{"name":"memory_search","description":"Search the user's own notes and memory (the notes folder) for the answer to a question about them, their work, people or plans. Use it whenever the user asks you to check, look in or remember your memory or notes, and whenever the notes shown above do not clearly answer a question about the user. Answer from what it returns, and say so when nothing matches - never guess.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"What to look for, in the user's words, e.g. 'Student D memory aid' or 'Ecuador trip dates'"}},"required":["query"]}}},
+  {"type":"function","function":{"name":"notes_info","description":"The user's notes (the Notes app). what=find: which notes mention something, with a snippet (use it for any question about what they wrote down, their plans, people, recipes, lists or ideas). what=read: one note in full, by its title. what=list: the note titles, newest first (optionally in one folder). You never need the notes folder's path.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"find | read | list"},"query":{"type":"string","description":"find: what to look for, e.g. 'van repair'"},"note":{"type":"string","description":"read: the note's title"},"folder":{"type":"string","description":"list: only this folder"}},"required":["what"]}}},
+  {"type":"function","function":{"name":"notes_save","description":"Write in the user's notes (the user approves it). action=new: a new note with a short title. action=add: new lines at the end of an existing note (a list stays a list). It never replaces or deletes what is already in a note. Use this - not write_file - whenever they ask you to note, jot down, write down or remember something in their notes, or add to a list or note.","parameters":{"type":"object","properties":{"action":{"type":"string","description":"new | add"},"title":{"type":"string","description":"new: the note's title, e.g. 'Guitar strings'"},"note":{"type":"string","description":"add: the title of the note to add to"},"text":{"type":"string","description":"What to write"},"folder":{"type":"string","description":"new: optional folder"}},"required":["action","text"]}}},
   {"type":"function","function":{"name":"teach_info","description":"Look up the teacher's records in the Yo Teach app: today's classes with attendance, notes and class summaries; the students (by label, e.g. Student G, with their subject, level and documented supports); the lessons and worksheets already made; or one class meeting in full. Use it for any question about their classes, students, attendance, class notes or teaching documents. To make a new lesson or worksheet as Word + PDF files, tell them to use Yo Teach > Make.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"today | students | docs | session"},"id":{"type":"integer","description":"With what=session: the class meeting's id"},"query":{"type":"string","description":"With what=students: words to filter by, e.g. a label or subject"}},"required":["what"]}}},
   {"type":"function","function":{"name":"publish_app","description":"Put an app or page you built onto the user's desktop (Philibert's Full edition) as an icon they can open. Give the folder that holds it (with index.html) or a single .html file, and a short name. Publishing again with the same name updates it.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path of the app's folder, or of one .html file"},"name":{"type":"string","description":"The icon's name, e.g. 'Setlist Timer'"},"entry":{"type":"string","description":"Optional: the page to open, if not index.html"},"icon":{"type":"string","description":"Optional: an image file inside the folder to use as the icon"}},"required":["path","name"]}}},
   {"type":"function","function":{"name":"computer_info","description":"Facts about THIS computer: every drive's total size, used and free space and format (C:, D:, USB drives), memory, processor, graphics card and OS. Use it for any question about disk space, drive size, RAM or hardware - never a shell command.","parameters":{"type":"object","properties":{}}}},
@@ -13753,6 +13758,12 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 if not _o:
                     return "[MEMORY] No notes folder is set up."
                 return "[MEMORY] " + _o.lookup(str(a.get("query") or ""))
+            if name in ("notes_info", "notes_save"):
+                import nd_notes
+                _o = obs()
+                if not _o or not getattr(_o, "vault", None):
+                    return "[NOTES] No notes folder is set up."
+                return "[NOTES] " + nd_notes.tool(name, a, str(_o.vault), lambda op, p: vault_event(op, p, "assistant"))
             if name == "teach_info":
                 import nd_yoteach
                 return "[YO TEACH] " + nd_yoteach.tool(name, a, _CONFIG_DIR / "yoteach.db")
@@ -20589,7 +20600,7 @@ def _images_from(url):
 # browser (it browses as the person, signed in), which act on the computer and its accounts -
 # anyone holding the address could use them - and ask_user, which would park the chat waiting
 # for an answer the phone page cannot give.
-PHONE_TOOLS = {"memory_search", "teach_info", "band_info", "web_search", "web_fetch", "computer_info",
+PHONE_TOOLS = {"memory_search", "notes_info", "teach_info", "band_info", "web_search", "web_fetch", "computer_info",
                "list_dir", "read_file", "search_files", "find_definition", "find_references", "resolve_app"}
 _phone_pics = {}                 # picture job id -> {status, name, error}
 _phone_refused = set()           # phone chats that tried to change something (and were refused)

@@ -479,3 +479,149 @@ def handle(body, vault, on_event=None):
         return {"ok": False, "msg": str(e)}
     except OSError as e:
         return {"ok": False, "msg": f"The drive said no: {e.strerror or e}"}
+
+
+# --- the chat's tools: notes_info (read) and notes_save (write, approved) ------------
+# Measured 2026-11-29 (behaviour quiz, 4B/8B/14B): with only the file tools, Phil did not
+# know where the notes were, looked in the wrong folders, and "made a note" by writing a
+# file wherever it guessed. These two find the notes by title or by what is in them, and
+# only ever ADD: a new note, or new lines at the end of one. They never replace a note.
+MEMORY_FOLDER = "AI Memory"               # Phil's own memory; it keeps that itself
+_STOP = {"a", "an", "the", "my", "our", "me", "i", "about", "of", "for", "on", "in", "to", "and",
+         "note", "notes", "what", "did", "do", "write", "wrote", "down", "is", "was", "any", "with"}
+
+
+def _words(q):
+    return [w for w in re.findall(r"[\w'$.-]+", str(q or "").lower()) if w not in _STOP and len(w) > 1]
+
+
+def _find(vault, query, limit=8):
+    """search() with every word, then with any word, so 'van repair notes' still finds 'Van'."""
+    q = " ".join(_words(query)) or str(query or "")
+    hits = search(vault, q, limit)["results"]
+    if hits or len(q.split()) < 2:
+        return hits
+    seen = {}
+    for w in [w for w in q.split() if len(w) > 2]:
+        for h in search(vault, w, limit * 2)["results"]:
+            if h["id"] in seen:
+                seen[h["id"]]["score"] += h["score"] + 5
+            else:
+                seen[h["id"]] = dict(h)
+    return sorted(seen.values(), key=lambda h: (-h["score"], -h["mtime"]))[:limit]
+
+
+def _resolve(vault, note):
+    """The note the model meant (an id, a title, or a few words of it): (path, None) or (None, why)."""
+    note = str(note or "").strip()
+    if not note:
+        return None, "Say which note (its title)."
+    try:
+        p = _note_path(vault, note if note.lower().endswith(".md") else note + ".md")
+        if p.is_file():
+            return p, None
+    except NoteError:
+        pass
+    titles = _by_title(vault)
+    name = note.replace("\\", "/").split("/")[-1]
+    name = name[:-3] if name.lower().endswith(".md") else name
+    if name.lower() in titles:
+        return titles[name.lower()], None
+    part = [p for t, p in titles.items() if name.lower() in t]
+    if len(part) == 1:
+        return part[0], None
+    hits = search(vault, " ".join(_words(note)) or note, 5)["results"]     # every word, never "any word"
+    if len(hits) == 1 or (hits and not part and hits[0]["score"] > 2 * hits[1]["score"]):
+        return _note_path(vault, hits[0]["id"]), None
+    cands = [p.stem for p in part[:8]] or [h["title"] for h in hits]
+    if cands:
+        return None, "More than one note could be meant: " + ", ".join(repr(c) for c in cands) + ". Use the exact title."
+    return None, f"No note is called {note!r}."
+
+
+def _in_memory(vault, p):
+    rel = _rel(vault, p)
+    return rel.split("/")[0].lower() == MEMORY_FOLDER.lower()
+
+
+def _added(old, text):
+    """old with text's lines added at the end - as list items when the note is a list."""
+    nl = "\r\n" if "\r\n" in old else "\n"
+    lines = [l.rstrip() for l in str(text).replace("\r\n", "\n").split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    last = next((l.strip() for l in reversed(old.splitlines()) if l.strip()), "")
+    m = re.match(r"([-*+]|- \[[ x]\])\s", last)
+    if m:
+        bullet = "- [ ] " if m.group(1).startswith("- [") else m.group(1) + " "
+        lines = [l if not l.strip() or re.match(r"\s*([-*+]|\d+[.)])\s", l) else bullet + l.strip()
+                 for l in lines]
+    body = old.rstrip("\r\n")
+    return (body + nl if body else "") + nl.join(lines) + nl
+
+
+def tool(name, a, vault, on_event=None):
+    """notes_info / notes_save for the chat. Returns the text the model reads."""
+    a = a or {}
+    if not vault or not Path(vault).is_dir():
+        return "There is no notes folder yet."
+    try:
+        if name == "notes_info":
+            what = str(a.get("what") or ("read" if a.get("note") else "find" if a.get("query") else "list")).lower()
+            if what == "read":
+                p, why = _resolve(vault, a.get("note") or a.get("query"))
+                if not p:
+                    return why
+                text = _read(p)
+                return f"Note {_rel(vault, p)!r}:\n" + (text[:12000] + ("\n[... the rest of the note is not shown]"
+                                                                        if len(text) > 12000 else ""))
+            if what == "find":
+                hits = _find(vault, a.get("query") or a.get("note"))
+                if not hits:
+                    return f"No note mentions {str(a.get('query') or '')!r}."
+                out = [f"{len(hits)} note(s) mention it (read one in full with what=read):"]
+                for h in hits:
+                    out.append(f"- {h['title']} ({h['id']}): {h['snippet'][:220]}")
+                return "\n".join(out)
+            t = tree(vault)
+            notes = [n for n in t["notes"] if n["folder"].split("/")[0].lower() != MEMORY_FOLDER.lower()]
+            folder = clean_folder(a.get("folder") or "")
+            if folder:
+                notes = [n for n in notes if n["folder"].lower() == folder.lower()
+                         or n["folder"].lower().startswith(folder.lower() + "/")]
+            notes.sort(key=lambda n: -n["mtime"])
+            if not notes:
+                return "There are no notes" + (f" in {folder!r}." if folder else " yet.")
+            out = [f"{len(notes)} note(s), newest first:"]
+            out += [f"- {n['title']}" + (f"  (in {n['folder']})" if n["folder"] else "") for n in notes[:80]]
+            if len(notes) > 80:
+                out.append(f"... and {len(notes) - 80} more (use what=find to search them).")
+            return "\n".join(out)
+
+        if name == "notes_save":
+            text = str(a.get("text") or a.get("body") or "").strip("\r\n")
+            if not text.strip():
+                return "[ERROR] Nothing to save: give the text."
+            action = str(a.get("action") or ("add" if a.get("note") else "new")).lower()
+            if action == "add":
+                p, why = _resolve(vault, a.get("note"))
+                if not p:
+                    return "[ERROR] " + why + " To start a new note instead, use action=new with a title."
+                if _in_memory(vault, p):
+                    return "[ERROR] That is Philibert's own memory, which it keeps itself. Add to one of the person's notes."
+                with _lock:
+                    _write(p, _added(_read(p), text))
+                if on_event:
+                    on_event("update", p)
+                return f"[OK] Added to the note {p.stem!r} ({_rel(vault, p)})."
+            folder = clean_folder(a.get("folder") or "")
+            if folder.split("/")[0].lower() == MEMORY_FOLDER.lower():
+                return "[ERROR] That folder is Philibert's own memory. Leave folder empty or pick another."
+            title = str(a.get("title") or "").strip() or text.strip().split("\n")[0][:60]
+            r = create(vault, folder, title, body=text + "\n", on_event=on_event)
+            return f"[OK] Saved a new note {r['title']!r} ({r['id']})."
+        return f"[ERROR] unknown notes tool {name!r}"
+    except NoteError as e:
+        return f"[ERROR] {e}"
+    except OSError as e:
+        return f"[ERROR] The drive said no: {e.strerror or e}"
