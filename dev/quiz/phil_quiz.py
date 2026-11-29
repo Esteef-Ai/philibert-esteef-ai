@@ -314,7 +314,7 @@ class Phil:
         self.run_dir, self.ollama_url = run_dir, ollama_url
         self.port = free_port(7860)
         self.url = f"http://127.0.0.1:{self.port}"
-        env = dict(os.environ, ND_PORTABLE="1", ND_DATA_DIR=str(run_dir / "data"), PHILIBERT_ROOT=str(run_dir),
+        env = dict(os.environ, ND_OPEN_DRY="1", ND_PORTABLE="1", ND_DATA_DIR=str(run_dir / "data"), PHILIBERT_ROOT=str(run_dir),
                    ND_PORT=str(self.port), ND_OLLAMA_URL=ollama_url, PYTHONIOENCODING="utf-8", HF_HUB_OFFLINE="1")
         if ollama_exe:
             env["ND_OLLAMA_EXE"] = str(ollama_exe)
