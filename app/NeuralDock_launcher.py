@@ -11895,6 +11895,9 @@ def run_chat_job(jid, model, messages, workspace, allow_all, approved, agent_mod
                              model_requested=model,
                              gates=_gate_take(jid),
                              elapsed_sec=round(time.time()-t0,1))
+            if not result.get("needs_permission"):
+                remember_after_reply(jid, result.get("model_used") or model, messages,
+                                     result.get("final_response", "") or "")
         log(f"Chat job {jid} finished ({round(time.time()-t0,1)}s)", "ok")
     except Exception as e:
         log(f"Chat job {jid} error: {e}", "error")
@@ -17644,6 +17647,42 @@ def extract_memory_from_conversation(model, messages):
     except Exception as e:
         log(f"Memory extraction failed: {e}", "warn")
     return {}
+
+# Philibert remembers by itself (the person's choice, 2026-11-29): after a chat reply, what the turn told
+# about them is saved to AI Memory with no question and no text notice - the chat page shows it as a spark
+# flying to the notes map (viz.js "phil:memory"). Only turns that say something about the person, one
+# at a time, and never for the behaviour quiz (its jobs are "quiz_..."; it asks for extraction itself
+# where it scores memory, so its timings stay its own).
+_MEM_WORTH = re.compile(r"\b(i|i'm|im|i've|i'd|i'll|my|mine|me|we|we're|our|ours|us|call me|remember)\b", re.I)
+_mem_busy = threading.Lock()
+
+
+def remember_after_reply(jid, model, messages, reply):
+    if not PORTABLE or not _config.get("memory_auto", True) or str(jid or "").startswith("quiz_"):
+        return False
+    last = next((str(m.get("content") or "") for m in reversed(messages or [])
+                 if isinstance(m, dict) and m.get("role") == "user"), "")
+    if len(last.split()) < 3 or not _MEM_WORTH.search(last):
+        return False
+    convo = [{"role": m.get("role"), "content": str(m.get("content") or "")}
+             for m in (messages or []) if isinstance(m, dict) and m.get("role") in ("user", "assistant")][-6:]
+    convo.append({"role": "assistant", "content": str(reply or "")[:1500]})
+
+    def _bg():
+        if not _mem_busy.acquire(blocking=False):
+            return                                  # one at a time; the next turn catches up
+        try:
+            new = extract_memory_from_conversation(model, convo)
+            if new and any(new.values()):
+                save_memory(merge_memory(load_memory(), new))
+                log(f"Remembered {sum(len(v) for v in new.values())} thing(s) from this chat", "ok")
+        except Exception as e:
+            log(f"auto memory skipped: {e}", "warn")
+        finally:
+            _mem_busy.release()
+    threading.Thread(target=_bg, daemon=True).start()
+    return True
+
 
 def merge_memory(existing, new_facts):
     """Merge new extracted facts into existing memory, deduplicating."""

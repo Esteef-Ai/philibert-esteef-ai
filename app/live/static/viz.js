@@ -838,6 +838,14 @@
   var cam = { x: 0, y: 0, k: 1, auto: true, snap: true };
   function toScreenX(x) { return (x - cam.x) * cam.k + vaultW / 2; }
   function toScreenY(y) { return (y - cam.y) * cam.k + vaultH / 2; }
+  // where a note is on the page, for the chat's memory spark (philibert.js); null when not shown
+  window.vizNotePoint = function (id) {
+    var nd = vaultById[id];
+    if (!nd || !vaultW || !vaultH) return null;
+    var r = vaultCanvas.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return { x: r.left + toScreenX(nd.x), y: r.top + toScreenY(nd.y) };
+  };
   function toWorldX(sx) { return (sx - vaultW / 2) / cam.k + cam.x; }
   function toWorldY(sy) { return (sy - vaultH / 2) / cam.k + cam.y; }
   // how much on-screen size grows with zoom: slower than spacing, so zooming
@@ -1530,6 +1538,7 @@
   });
 
   var seenVaultEvents = {}, seenVaultCount = 0;
+  var vaultPrimed = false;   // the first poll's events are history, not news
   // focus a note (or none) and tell the page; the page can focus one by id
   function setVaultFocus(nd) {
     vaultFocus = nd || null;
@@ -1792,7 +1801,12 @@
         seenVaultEvents[evKey] = true;
         seenVaultCount++;
         lightVaultNote(ev.note, ev.op);
+        // a memory Philibert just saved by itself: the chat page flies it to its note
+        if (vaultPrimed && ev.by === "memory" && ev.op === "write") {
+          try { window.dispatchEvent(new CustomEvent("phil:memory", { detail: { note: ev.note } })); } catch (e) {}
+        }
       }
+      vaultPrimed = true;
     }
   }
 

@@ -103,4 +103,70 @@
       taskEl.classList.toggle("busy", kind !== "idle");
     }
   });
+
+  /* ---------- a memory saved: a spark flies from the chat to its note ----------
+   * Philibert remembers by itself (remember_after_reply on the server); the person sees it, with no
+   * text notice, as a small spark leaving the chat and landing on the new note in the notes map
+   * (viz.js sends "phil:memory"). It follows the note as the map settles. Reduced motion: the note
+   * just glows where it lands. Several at once leave one after another. */
+  (function () {
+    var css = document.createElement("style");
+    css.textContent =
+      ".mem-spark{position:fixed;left:0;top:0;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;" +
+      "background:#d8c08a;box-shadow:0 0 10px 3px rgba(216,192,138,.55),0 0 2px 1px #f3e6c4;pointer-events:none;" +
+      "z-index:60;will-change:transform,opacity}" +
+      ".mem-ring{position:fixed;left:0;top:0;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;" +
+      "border:1.5px solid rgba(216,192,138,.8);pointer-events:none;z-index:60;animation:memRing .7s ease-out forwards}" +
+      "@keyframes memRing{from{transform:var(--at) scale(.6);opacity:.95}to{transform:var(--at) scale(3.4);opacity:0}}";
+    document.head.appendChild(css);
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var queue = 0;
+
+    function from() {
+      var f = document.getElementById("chat-frame"), r = f && f.getBoundingClientRect();
+      if (!r || !r.width) return null;
+      return { x: r.left + r.width / 2, y: r.bottom - Math.min(110, r.height * 0.2) };
+    }
+    function to(note) {
+      var p = window.vizNotePoint && window.vizNotePoint(note);
+      if (p) return p;
+      var b = document.getElementById("vault-count") || document.getElementById("btn-notes");
+      var r = b && b.getBoundingClientRect();
+      return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+    }
+    function ring(p) {
+      var o = document.createElement("div");
+      o.className = "mem-ring";
+      o.style.setProperty("--at", "translate(" + p.x + "px," + p.y + "px)");
+      o.style.transform = "translate(" + p.x + "px," + p.y + "px)";
+      document.body.appendChild(o);
+      setTimeout(function () { o.remove(); }, 800);
+    }
+    function fly(note) {
+      var a = from(), b0 = to(note);
+      if (!b0) return;
+      if (reduce || !a) { ring(b0); return; }
+      var s = document.createElement("div");
+      s.className = "mem-spark";
+      document.body.appendChild(s);
+      var t0 = performance.now(), dur = 1150;
+      (function step(now) {
+        var t = Math.min(1, (now - t0) / dur), e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        var b = to(note) || b0;                                    // the note drifts as the map settles
+        var cx = (a.x + b.x) / 2, cy = Math.min(a.y, b.y) - Math.max(60, Math.abs(b.x - a.x) * 0.35);
+        var u = 1 - e, x = u * u * a.x + 2 * u * e * cx + e * e * b.x, y = u * u * a.y + 2 * u * e * cy + e * e * b.y;
+        s.style.transform = "translate(" + x + "px," + y + "px) scale(" + (1 - 0.35 * e) + ")";
+        s.style.opacity = String(t < 0.1 ? t * 10 : 1);
+        if (t < 1) { requestAnimationFrame(step); return; }
+        s.remove();
+        ring(b);
+      })(t0);
+    }
+    window.addEventListener("phil:memory", function (ev) {
+      var note = ev.detail && ev.detail.note;
+      if (!note) return;
+      var wait = 220 * queue++;
+      setTimeout(function () { queue = Math.max(0, queue - 1); fly(note); }, wait);
+    });
+  })();
 })();

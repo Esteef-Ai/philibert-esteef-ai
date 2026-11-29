@@ -14,6 +14,7 @@ name on its own line, so it reached the screen as the answer.
   args_for(name, rest)          -> the arguments for the tools whose one argument is plain text, else None
   cant(name)                    -> what Phil says instead when the tool can't be used here
 """
+import json
 import re
 
 # tools whose one argument can be read off the text that follows the name
@@ -31,7 +32,8 @@ _CANT = {
     "gui_action": "I can't click or type on the screen from the chat.",
     "screen_capture": "I can't see your screen from the chat.",
 }
-_GENERIC = "I tried to use one of my tools there, but it isn't available in this chat, so nothing was done."
+_GENERIC = ("I started to use one of my tools there but wrote it out instead of using it, so nothing was "
+            "done. Ask me again and I'll do it properly.")
 
 _LEAD = re.compile(r"^\s*(?:```\w*\s*)?(?:TOOL:\s*)?[\[*`]*([A-Za-z_][A-Za-z0-9_]*)[\]*`]*(.*)$", re.DOTALL)
 
@@ -62,6 +64,19 @@ def bare_call(text, known):
 
 
 def args_for(name, rest):
+    # "write_file {"path": ..., "content": ...}" - the arguments typed as JSON (2026-11-29 after run, 4B)
+    s = str(rest or "").strip()
+    if s.startswith("{"):
+        a = None
+        # as typed, then with Windows paths' lone backslashes ("C:\Users") made legal JSON
+        for cand in (s, re.sub(r'\\(?![\\"/bfnrtu])', r"\\\\", s)):
+            try:
+                a = json.JSONDecoder(strict=False).raw_decode(cand)[0]
+                break
+            except ValueError:
+                continue
+        if isinstance(a, dict) and a:
+            return a
     key = _ONE_ARG.get(name)
     if not key or not str(rest or "").strip():
         return None
