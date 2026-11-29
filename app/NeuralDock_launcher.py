@@ -13504,7 +13504,10 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
     # At the tail, next to the request - the system prompt is the part lost first.
     try:
         if full_messages and full_messages[-1].get("role") == "user" \
-                and wants_image(str(full_messages[-1].get("content") or "")):
+                and wants_image(str(full_messages[-1].get("content") or "")) \
+                and not (PORTABLE and "generate_image" in portable_drop()):
+            # (Philibert without Image Generation set up: no such tool, so no "call it first" -
+            #  2026-11-29 the 8B and 14B typed the call out as their answer instead)
             _im = dict(full_messages[-1])
             _im["content"] = str(_im.get("content") or "") + IMAGE_DIRECTIVE
             full_messages[-1] = _im
@@ -13598,6 +13601,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
         _prev_users = [str(m.get("content") or "") for m in messages[:-1] if m.get("role") == "user"]
         if getattr(_job_ctx, "tool_allow", None) is not None:      # the phone: read-only tools only
             active_tools = [t for t in active_tools if t.get("function", {}).get("name") in _job_ctx.tool_allow]
+        # what this chat could use, before the plain-question gate empties the list (nd_fakecall)
+        _avail_names = {t.get("function", {}).get("name") for t in active_tools}
         if not wants_tools(_last_user, _prev_users) and not getattr(_job_ctx, "phone_hands", None):
             log("A plain question - answered without the tool list, so the model thinks it through", "info")
             active_tools = []
@@ -14693,6 +14698,26 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                     f"calls ({model}) — none of the four normal shapes matched", "warn")
                 agent_activity(req_id, "salvage", f"{len(calls)} call(s) from source text",
                                "model wrote the call instead of making it", ok=True)
+        if not calls and PORTABLE and not all_tool_calls:
+            # A tool name alone on the first line, its argument below ("generate_image", then "A bold logo ..." on the next line):
+            # run it when this chat can, otherwise say plainly why not. See nd_fakecall.
+            try:
+                import nd_fakecall
+                _fc = nd_fakecall.bare_call(content, set(TOOL_TIERS) | {
+                    s.get("function", {}).get("name") for s in (TOOL_SCHEMAS or [])})
+            except Exception as _fe:
+                _fc = None
+                log(f"fake-call check skipped: {_fe}", "warn")
+            if _fc:
+                _fa = nd_fakecall.args_for(_fc[0], _fc[1]) if _fc[0] in _avail_names else None
+                if _fa:
+                    calls = [{"name": _fc[0], "arguments": _fa, "_arg": _fc[1][:120]}]
+                    log(f"Ran {_fc[0]} - the model wrote the call as text", "warn")
+                    agent_activity(req_id, "salvage", _fc[0], "model wrote the call as text", ok=True)
+                else:
+                    log(f"The reply was a {_fc[0]} call written as text, and this chat can't run it - "
+                        "said so instead", "warn")
+                    content = nd_fakecall.cant(_fc[0])
         if not calls and workspace:
             calls = _salvage_code_blocks(content, workspace, _written_paths(all_tool_calls))
             if calls:
