@@ -5348,6 +5348,22 @@ def echo_is_recap(text, tool_results):
     return True
 
 
+def ok_recap(text, tool_results):
+    """Philibert: every result-marker line the reply typed is an [OK] line, and a tool in this job really
+    answered [OK]. Measured 2026-11-29 (after3 quiz, 4B): open_item said "[OK] Opened Yes Chef! on
+    Philibert's desktop.", the model replied "[OK] Yes Chef! is open on your desktop.", the echo detector
+    called that a fake and pushed it to continue, and it ended "what task should I continue?". The words
+    differ, so echo_is_recap (whole-line copies) can't see it; the [OK] behind it is real."""
+    lines = [ln for ln in (text or "").splitlines() if _RESULT_ECHO_RE.match(ln)]
+    if not lines or not all(re.match(r"^\s*\[OK\]", ln, re.I) for ln in lines):
+        return False
+    for r in tool_results or []:
+        s = str((r or {}).get("result") if isinstance(r, dict) else r).lstrip()
+        if s.startswith("[OK]") or s.startswith("[NOTES] [OK]"):
+            return True
+    return False
+
+
 # --- Refused-work claim detector ---------------------------------------------
 # imitates_tool_results catches a model FAKING a result. This catches the other
 # half: a model that was told plainly its call was refused, and reports success
@@ -14793,6 +14809,10 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             # If the reply announces an action but performs none, push it once
             # rather than handing a dangling promise back to the user.
             echoed = imitates_tool_results(content)
+            if echoed and PORTABLE and ok_recap(content, all_tool_results):
+                log("Reply opens with [OK] after a real [OK] result - a summary, not a fake", "info")
+                content_clean = re.sub(r"(?m)^[ \t]*\[OK\][ \t]*", "", content_clean)
+                echoed = False
             if echoed and echo_is_recap(content, all_tool_results):
                 # Quoting real results is a summary, not a fake. See echo_is_recap.
                 log("Reply quotes real tool results - treated as a summary, "
