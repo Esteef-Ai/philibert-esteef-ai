@@ -10,6 +10,7 @@ Change icon, and Delete (the apps come back). Everything is checked in desktop.j
 import base64
 import http.server
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -36,7 +37,7 @@ def check(label, ok, got=""):
 drive = Path(tempfile.mkdtemp(prefix="desk_folders_"))
 data, apps_dir = drive / "data", drive / "Apps"
 apps_dir.mkdir(parents=True)
-rd.save_settings(data, {"theme": "win95", "boot": False, "sounds": False, "screensaver": False})
+rd.save_settings(data, {"theme": os.environ.get("DESK_THEME", "win95"), "boot": False, "sounds": False, "screensaver": False})
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -119,11 +120,18 @@ try:
     start = br.js(ICONS) or []
     f = folders()
     check("the three starting folders are made and saved", list(f) == ["utilities", "band", "misc"], list(f))
-    check("... Utilities holds Notes, Models, Feedback Shooter, Philibert Code, SpaceMap, Android Bully",
-          f.get("utilities", {}).get("apps") == ["notes", "models", "feedback", "code", "spacemap", "tubeloader"], f.get("utilities"))
+    check("... Utilities holds Notes, Models, Feedback Shooter, Philibert Code, SpaceMap, Android Bully, Files, Retro Vault",
+          f.get("utilities", {}).get("apps") == ["notes", "models", "feedback", "code", "spacemap", "tubeloader", "files", "vault"],
+          f.get("utilities"))
+    check("... with the Control Panel picture on it", f.get("utilities", {}).get("emblem") == "control", f.get("utilities"))
     check("... Band Manager holds the Band Manager, TabCrafter, Group Board",
           f.get("band", {}).get("apps") == ["band", "guitartab", "board"], f.get("band"))
-    check("... Misc Apps holds Yes Chef! and Yo Teach", f.get("misc", {}).get("apps") == ["yeschef", "yoteach"], f.get("misc"))
+    check("... Misc Apps holds Yes Chef!, Yo Teach and Boof Launcher", f.get("misc", {}).get("apps") == ["yeschef", "yoteach", "boof"],
+          f.get("misc"))
+    want = ["trash", "chat", "images", "store", "folder:utilities", "folder:band", "folder:misc", "control"]
+    shown = [i for i in start if i in want]
+    check("the desktop, top to bottom: Trash, Chat, (Image Generation), App Store, the folders, Control Panel",
+          shown == [i for i in want if i in shown] and start[:2] == ["trash", "chat"], start)
     check("the desktop shows the folders, not the apps in them",
           {"folder:utilities", "folder:band", "folder:misc"} <= set(start) and not {"notes", "band", "yeschef"} & set(start), start)
     labels = br.js("[].map.call(document.querySelectorAll('#icons .dicon[data-id^=\"folder:\"] .lbl'), function(e){return e.textContent;})")
@@ -131,17 +139,17 @@ try:
 
     # open a folder
     dbl(br, *icon(br, "folder:misc"))
-    check("double-click a folder opens its window", br.wait(f"{win_apps('misc')}.length", 4) and br.js(win_apps("misc")) == ["yeschef", "yoteach"],
+    check("double-click a folder opens its window", br.wait(f"{win_apps('misc')}.length", 4) and br.js(win_apps("misc")) == ["yeschef", "yoteach", "boof"],
           br.js(win_apps("misc")))
     title = br.js("(document.querySelector('.win[data-id=\"folder:misc\"] .titlebar .tt')||{}).textContent")
     check("... its title is the folder's name", title == "Misc Apps", title)
 
     # drag a desktop app onto a folder icon
-    x, y = icon(br, "files")
+    x, y = icon(br, "store")
     br.drag((x, y), tuple(icon(br, "folder:band")))
     time.sleep(0.5)
-    check("dragging Files onto the Band Manager folder puts it in", "files" in folders()["band"]["apps"], folders()["band"])
-    check("... and it leaves the desktop", "files" not in (br.js(ICONS) or []), br.js(ICONS))
+    check("dragging the App Store onto the Band Manager folder puts it in", "store" in folders()["band"]["apps"], folders()["band"])
+    check("... and it leaves the desktop", "store" not in (br.js(ICONS) or []), br.js(ICONS))
 
     # drag a desktop app into the open folder window
     win = centre(br, '.win[data-id="folder:misc"] .fwin')
@@ -215,7 +223,7 @@ try:
     time.sleep(0.6)
     now = br.js(ICONS) or []
     check("Delete removes the folder", "band" not in folders() and "folder:band" not in now, list(folders()))
-    check("... and its apps are back on the desktop", {"band", "guitartab", "board", "files"} <= set(now), now)
+    check("... and its apps are back on the desktop", {"band", "guitartab", "board", "store"} <= set(now), now)
 
     if len(sys.argv) > 1:                      # a picture of the desktop with a folder open, to look at
         dbl(br, *icon(br, "folder:utilities"))

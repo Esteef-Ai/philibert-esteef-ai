@@ -12,12 +12,15 @@
     oxblood: ["#8e4040", "#652a2a"], forest: ["#56774f", "#3a5435"], ochre: ["#c38c3f", "#946629"],
     plum: ["#755170", "#523751"]
   };
+  // the person's own layout (2026-11-29 screenshot): what a new desktop starts with
   var FOLDER_DEFAULTS = [
-    { id: "utilities", name: "Utilities", color: "slate", emblem: "",
-      apps: ["notes", "models", "feedback", "code", "spacemap", "tubeloader"] },
+    { id: "utilities", name: "Utilities", color: "slate", emblem: "control",
+      apps: ["notes", "models", "feedback", "code", "spacemap", "tubeloader", "files", "vault"] },
     { id: "band", name: "Band Manager", color: "oxblood", emblem: "band", apps: ["band", "guitartab", "board"] },
-    { id: "misc", name: "Misc Apps", color: "manila", emblem: "", apps: ["yeschef", "yoteach"] }
+    { id: "misc", name: "Misc Apps", color: "manila", emblem: "", apps: ["yeschef", "yoteach", "boof"] }
   ];
+  // the desktop, top to bottom: these first, then the folders, then Control Panel, then anything else
+  var DESK_FIRST = ["trash", "chat", "images", "store"], DESK_AFTER_FOLDERS = ["control"];
   var NOT_IN_FOLDERS = ["trash", "power"];
   function folders() {
     if (!Array.isArray(st.settings.folders)) {
@@ -39,9 +42,12 @@
   // what the desktop shows: the apps not in a folder, with the folders after Chat and the App Store
   function deskApps() {
     var rest = allApps().filter(function (a) { return !folderOf(a.id); });
-    var at = 0;
-    rest.forEach(function (a, i) { if (a.id === "chat" || a.id === "store") at = i + 1; });
-    var out = rest.slice(0, at).concat(folderApps(), rest.slice(at));
+    function pick(ids) {
+      return ids.map(function (id) { return rest.filter(function (a) { return a.id === id; })[0]; }).filter(Boolean);
+    }
+    var placed = DESK_FIRST.concat(DESK_AFTER_FOLDERS);
+    var out = pick(DESK_FIRST).concat(folderApps(), pick(DESK_AFTER_FOLDERS),
+                                      rest.filter(function (a) { return placed.indexOf(a.id) < 0; }));
     setTimeout(refreshFolderWins, 0);                     // open folder windows follow every redraw
     return out;
   }
