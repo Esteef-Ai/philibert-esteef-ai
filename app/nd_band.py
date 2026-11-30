@@ -446,18 +446,43 @@ def _contact(con, cid):
     return (f" | contact: {c[0]}" + "".join(f", {x}" for x in c[1:] if x)) if c else ""
 
 
+# A link to another record is shown by what it is, "venue: The Anchor (#2)", never as "venue_id=2": the
+# models copied the field names into replies ("The last show paid $300 (gig_id=1)", 8B after4/after5 and
+# 3 of 3 runs in ab8-after4). The "#2" is still there for a band_save that needs it.
+_REFS = {"venue_id": ("venue", "venues"), "setlist_id": ("setlist", "setlists"), "tour_id": ("tour", "tours"),
+         "supplier_id": ("supplier", "suppliers"), "merch_id": ("item", "merch"), "gig_id": ("gig", "gigs")}
+_HIDDEN = {"money_id", "contact_id"}              # a bill's payment is internal; a contact is named in full
+
+
+def _ref(con, col, rid):
+    label, table = _REFS[col]
+    row = con.execute(f"SELECT * FROM {table} WHERE id = ?", (rid,)).fetchone() if rid else None
+    if not row:
+        return f"{label}: none"
+    row = dict(row)
+    if table == "gigs":
+        v = con.execute("SELECT name FROM venues WHERE id = ?", (row.get("venue_id") or 0,)).fetchone()
+        name = f"{row.get('date')} " + (row.get("title") or (v[0] if v else "") or "gig")
+    else:
+        name = row.get("name") or row.get("title") or "?"
+    return f"{label}: {name} (#{rid})"
+
+
 def _line(t, r, con):
     def venue(vid):
         v = con.execute("SELECT name FROM venues WHERE id = ?", (vid,)).fetchone() if vid else None
         return v[0] if v else ""
     if t == "gigs":
         return (f"#{r['id']} {r['date']} {r.get('title') or ('Gig at ' + (venue(r.get('venue_id')) or 'TBA'))}"
-                f" [{r.get('status')}] venue_id={r.get('venue_id')} fee={r.get('fee')} set={r.get('set_time') or '-'}"
+                f" [{r.get('status')}] " + (_ref(con, "venue_id", r["venue_id"]) + " " if r.get("venue_id") else "")
+                + (_ref(con, "tour_id", r["tour_id"]) + " " if r.get("tour_id") else "")
+                + (_ref(con, "setlist_id", r["setlist_id"]) + " " if r.get("setlist_id") else "")
+                + f"fee={r.get('fee')} set={r.get('set_time') or '-'}"
                 f" load_in={r.get('load_in') or '-'}" + (f" notes: {r['notes'][:80]}" if r.get("notes") else "")
                 + _contact(con, r.get("contact_id") or (con.execute("SELECT contact_id FROM venues WHERE id = ?",
                                                                     (r.get("venue_id") or 0,)).fetchone() or [None])[0]))
-    keep = [c for c in SCHEMA[t] if r.get(c) not in (None, "")]
-    out = f"#{r['id']} " + ", ".join(f"{c}={str(r[c])[:80]}" for c in keep)
+    keep = [c for c in SCHEMA[t] if r.get(c) not in (None, "") and c not in _HIDDEN]
+    out = f"#{r['id']} " + ", ".join(_ref(con, c, r[c]) if c in _REFS else f"{c}={str(r[c])[:80]}" for c in keep)
     if t == "venues":       # who it is, not a number to look up (2026-11-29: the Blue Room's sound engineer was "contact_id=1")
         out += _contact(con, r.get("contact_id"))
     return out
