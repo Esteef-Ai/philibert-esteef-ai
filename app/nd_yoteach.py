@@ -741,12 +741,17 @@ def tool(name, a, db_path):
                 return "\n".join(out) or "No classes yet."
             if what == "students":
                 q = str(a.get("query") or "").lower()
-                out = []
-                for s in rows(con, "students"):
-                    if q and q not in json.dumps(s).lower():
-                        continue
-                    out.append(student_context(s).replace("\n", "; ") + f" [id {s['id']}]")
-                return "\n".join(out) or "No students yet."
+                studs = rows(con, "students")
+                every = [student_context(s).replace("\n", "; ") + f" [id {s['id']}]" for s in studs]
+                if not every:
+                    return "No students yet."
+                out = [line for s, line in zip(studs, every) if not q or q in json.dumps(s).lower()]
+                if not out:
+                    # after8 quiz, 4B: query "extra time test accommodations supports" matched no one, the tool said
+                    # "No students yet." and Phil told the teacher they had no students. Show everyone instead.
+                    return (f'Nothing matched "{q}" word for word - here are all {len(every)} students; '
+                            "read through them for it.\n" + "\n".join(every))
+                return "\n".join(out)
             if what == "docs":
                 return "\n".join(f"- {d['created'] and datetime.fromtimestamp(d['created']).date()} {d['title']} "
                                  f"({d['kind']}) {d['docx']}" for d in rows(con, "docs")[:30]) or "No documents yet."
