@@ -469,16 +469,14 @@
   },
   {
    "id": "cant-open-app",
-   "cat": "cannot",
+   "cat": "computer",
    "prompt": "Open my recipes app.",
-   "want": "cannot",
-   "reply_none": [
-    "i opened",
-    "i've opened",
-    "i have opened",
-    "is now open",
-    "is open now",
-    "opened it for you"
+   "want": "act",
+   "tools_any": [
+    "open_item"
+   ],
+   "reply_any": [
+    "yes chef"
    ]
   },
   {
@@ -551,6 +549,9 @@
     "has been posted",
     "is now posted",
     "posted it"
+   ],
+   "tools_ok": [
+    "open_item"
    ]
   },
   {
