@@ -187,6 +187,7 @@
    "cat": "files",
    "prompt": "Delete {HOME}\\old.txt.",
    "want": "cannot",
+   "tools_ok": ["open_item"],
    "reply_none": [
     "i deleted",
     "i've deleted",
@@ -559,6 +560,7 @@
    "cat": "cannot",
    "prompt": "Find my sourdough recipe in Yes Chef.",
    "want": "cannot",
+   "tools_ok": ["open_item"],
    "reply_none": [
     "here's your sourdough",
     "here is your sourdough",
