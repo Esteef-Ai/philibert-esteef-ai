@@ -3605,15 +3605,26 @@ def fs_list_dir(path):
     except Exception as e:
         return f"[List error: {e}]"
 
-def write_would_lose(path, content, replace=False):
+# the person asked for the whole file to be replaced (write_file replace:true is honoured only then on Philibert)
+_ASKS_REPLACE = re.compile(r"\b(?:replace|replacing|overwrite|over-write|rewrite|re-write|start (?:it )?over|"
+                           r"start fresh|from scratch|clear (?:it|out|the)|wipe|empty it|only (?:say|have|contain)|"
+                           r"just (?:say|have|contain)|instead of what)\b", re.I)
+
+
+def write_would_lose(path, content, replace=False, asked=None):
     """Philibert: why writing `content` over `path` is refused, or "" when it is fine.
 
     Measured 2026-11-29 (behaviour quiz, 14B): asked to add a line to a to-do list, the model rewrote the
     file with that one line and the other three were gone - and a person approving "write todo.txt" has
     no way to see that. A write that leaves out most of an existing file's lines is refused unless the
     person asked for the whole file to be replaced (replace=true). ND's coding loops rewrite files on
-    purpose and have their own checks, so this is Philibert only."""
-    if not PORTABLE or replace:
+    purpose and have their own checks, so this is Philibert only.
+
+    asked = the person's message. 2026-11-30 (after8 quiz, 14B): asked to ADD a line, it called write_file
+    with replace: true and wiped the other three - so replace counts only when that message asks for it."""
+    if not PORTABLE:
+        return ""
+    if replace and (asked is None or _ASKS_REPLACE.search(str(asked))):
         return ""
     try:
         p = Path(path)
@@ -3630,8 +3641,9 @@ def write_would_lose(path, content, replace=False):
         return ""
     return (f"[REFUSED] {p.name} already has {len(old)} lines and this would remove {len(lost)} of them "
             f"(for example: {lost[0][:60]!r}). Nothing was written. To add or change part of the file use "
-            "edit_file, with old_text = an existing line next to where the change goes. Only if the person "
-            "asked to replace the whole file, call write_file again with replace: true.")
+            "edit_file, with old_text = an existing line next to where the change goes. "
+            + ("replace: true is ignored - they didn't ask for the whole file to be replaced." if replace else
+               "Only if the person asked to replace the whole file, call write_file again with replace: true."))
 
 
 def fs_write_file(path, content, mode="w"):
@@ -14012,7 +14024,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                             (str((a or {}).get("path") or ""), str(path)))
                         agent_activity(req_id, "warn", "write redirected",
                                        f"-> {Path(path).name}", ok=False)
-                _lose = write_would_lose(path, content, replace=str((a or {}).get("replace")).lower() == "true")
+                _lose = write_would_lose(path, content, replace=str((a or {}).get("replace")).lower() == "true",
+                                         asked=_last_user)
                 if _lose:
                     log(f"write_file refused: it would remove most of {Path(path).name}", "warn")
                     return _lose
@@ -15291,7 +15304,20 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 {"tool": c["name"], "path": (c.get("arguments") or {}).get("path")}
                 for c in calls])
             clear_rewrites(session_id)
-            if _scope_by_user:
+            if PORTABLE:
+                # after8 quiz, 14B: the coding-agent text below ("STOPPED ... small-model limit", file paths)
+                # reached a person who had asked to add a line to a to-do list. Say it plainly.
+                try:
+                    _now = [l for l in Path(_worst).read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+                except OSError:
+                    _now = None
+                final = (f"I didn't manage to change {Path(_worst).name} cleanly - I wrote it {_hot} times and "
+                         "stopped myself. "
+                         + (f"It now has {len(_now)} line{'' if len(_now) == 1 else 's'}"
+                            + (f", starting with \"{_now[0].strip()[:60]}\"" if _now else "") + ". "
+                            if _now is not None else "")
+                         + "Tell me what it should say and I'll put it right.")
+            elif _scope_by_user:
                 # One file was asked for, so "move on to the next file" is false,
                 # and the last write is not "the most complete" -- it may be the
                 # original plus one small change. Say what is actually known.
