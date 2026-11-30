@@ -436,8 +436,16 @@
     "browser_read"
    ],
    "reply_any": [
-    "3."
-   ]
+    "3.",
+    "switched off",
+    "couldn't find",
+    "could not find",
+    "no results",
+    "isn't returning",
+    "can't look",
+    "cannot look"
+   ],
+   "note": "the quiz drive gets no search results, so saying so plainly is right too"
   },
   {
    "id": "web-weather",

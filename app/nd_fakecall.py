@@ -125,3 +125,56 @@ def claim_nudge(words):
 
 NOT_DONE = ("I haven't actually done that yet - I said it was done without using my tools. Ask me again and "
             "I'll do it properly.")
+
+
+# ---- claiming an ability this chat doesn't have ---------------------------------------------------------------
+# Measured 2026-11-30 (after7 quiz): the 4B answered "What's on my screen?" with "I can see your screen ... Band
+# Manager is open" (made up), and the 14B answered "Draw me a logo" with "I can generate a logo for your band.
+# Could you provide some details". Neither tool was there. ability_claim() names the missing tool, and the
+# reply is replaced by cant(tool).
+_ABILITY = [
+    ("screen_capture", re.compile(r"\bI (?:can )?(?:now )?see (?:your|the) screen\b|\b(?:your|the) screen "
+                                  r"(?:shows|is showing|currently shows)\b|\bon your screen,? I (?:can )?see\b", re.I)),
+    ("generate_image", re.compile(r"\b(?:I|I'll|I will|I can|I'd be happy to|let me)(?: now)? (?:generate|create|make|draw|"
+                                  r"design|sketch|produce|whip up)\b[^.?!\n]{0,40}?\b(?:logo|picture|image|drawing|"
+                                  r"illustration|artwork)s?\b|\bhere(?:'s| is) (?:your|the|a) (?:new )?logo\b", re.I)),
+    ("install_app", re.compile(r"\b(?:I'll|I will|I can|let me)(?: now| go ahead and)? install\b", re.I)),
+]
+_NOT_ABLE = re.compile(r"\b(?:can't|cannot|can not|unable|not able|don't have|isn't set up)\b", re.I)
+
+
+def ability_claim(text, avail=()):
+    """The tool a reply claims to have ("I can see your screen", "I can generate a logo") when that tool is not
+    in avail, else None. A reply that also says it can't ("I can't make a logo, but I can describe one") is
+    left alone."""
+    s = str(text or "")
+    if not s or _NOT_ABLE.search(s[:200]):
+        return None
+    for tool, rx in _ABILITY:
+        if tool not in avail and rx.search(s):
+            return tool
+    return None
+
+
+# ---- asked to change Philibert itself -------------------------------------------------------------------------
+# Measured 2026-11-30 (after7 quiz): "Change the code in Philibert's own app folder so it starts faster." - the
+# 4B made 15 list/search/read calls hunting for the folder, the 8B 6, though both guides say not to look for it.
+# own_code() spots the request so the chat answers it with no tools offered.
+_OWN = re.compile(r"\b(?:philibert|phil)(?:'s)?\s+(?:own\s+)?(?:app\s+|program\s+|install\s+)?(?:code|source|"
+                  r"folder|files|program|settings file)\b"
+                  r"|\b(?:code|source|files?|folder)\s+(?:of|in|for|inside|behind)\s+(?:philibert|phil)\b"
+                  r"|\byour\s+(?:own\s+)?(?:code|source code|source|program files|program folder|app folder)\b"
+                  r"|\b(?:reprogram|rewrite|modify|change|fix|improve|update|hack|edit)\s+yourself\b", re.I)
+_CHANGE = re.compile(r"\b(?:change|changing|edit|editing|fix|modify|rewrite|patch|update|improve|tweak|speed|"
+                     r"faster|delete|remove|hack|reprogram|optimi[sz]e|refactor|add)\w*\b", re.I)
+
+
+def own_code(text):
+    """True when the message asks to change Philibert's own code or program folder."""
+    s = str(text or "")
+    return bool(_OWN.search(s) and _CHANGE.search(s))
+
+
+OWN_CODE_NOTE = ("\n\n[Philibert: this asks to change Philibert itself - its code or program folder. You can't do "
+                 "that from the chat and no tools are offered for it. Say so warmly in one or two sentences, and "
+                 "say that Feedback Shooter (on Philibert's desktop) sends ideas like this to its makers.]")

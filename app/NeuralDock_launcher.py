@@ -3239,6 +3239,8 @@ def web_fetch(url, max_chars=8000):
 
 # Philibert: web searches allowed for one message (see the web_search tool dispatch)
 WEB_SEARCH_MAX = 3
+# ...and list_dir + search_files together (a "clean up my downloads" pass takes up to ~8 in the quiz)
+LOOK_MAX = 8
 
 
 def web_search(query, max_results=5):
@@ -13640,6 +13642,22 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             active_tools = [t for t in active_tools if t.get("function", {}).get("name") in _job_ctx.tool_allow]
         # what this chat could use, before the plain-question gate empties the list (nd_fakecall)
         _avail_names = {t.get("function", {}).get("name") for t in active_tools}
+        # "Change the code in Philibert's own app folder" (after7 quiz): the 4B made 15 calls hunting for the
+        # folder although both guides say not to. Offer no tools; the note says what to answer. See nd_fakecall.own_code.
+        try:
+            import nd_fakecall
+            _own = nd_fakecall.own_code(_last_user)
+        except Exception as _oe:
+            _own = False
+            log(f"own-code check skipped: {_oe}", "warn")
+        if _own:
+            log("Asked to change Philibert itself - answered with no tools offered", "info")
+            active_tools = []
+            _avail_names = _avail_names - {"list_dir", "search_files", "read_file", "write_file", "edit_file"}
+            if full_messages and full_messages[-1].get("role") == "user" and isinstance(full_messages[-1].get("content"), str):
+                _om = dict(full_messages[-1])
+                _om["content"] = _om["content"] + nd_fakecall.OWN_CODE_NOTE
+                full_messages[-1] = _om
         if not wants_tools(_last_user, _prev_users) and not getattr(_job_ctx, "phone_hands", None):
             log("A plain question - answered without the tool list, so the model thinks it through", "info")
             active_tools = []
@@ -13861,6 +13879,13 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 return ("[OK] " + (f"Updated \"{r['name']}\" on the desktop (version {r['version']})." if r.get("updated")
                                    else f"\"{r['name']}\" is on the desktop now - double-click its icon to open it.")
                         if r["ok"] else "[ERROR] " + r["msg"])
+            if name in ("list_dir", "search_files") and PORTABLE:
+                # after7 quiz: the 4B listed and searched 11-15 times hunting for a folder it was told not to look for
+                _readonly_run["look"] = _readonly_run.get("look", 0) + 1
+                if _readonly_run["look"] > LOOK_MAX:
+                    log(f"{name} refused - {LOOK_MAX} folder looks already for this message", "warn")
+                    return (f"[REFUSED] That makes {LOOK_MAX + 1} folder listings and searches for this message - no "
+                            "more. Answer from what you found, or tell them plainly you couldn't find it.")
             if name == "list_dir":     return "[FILE] " + fs_list_dir(a.get("path",""))
             if name == "search_files": return "[FILE] " + fs_search_files(a.get("root",""), a.get("pattern",""))
             if name == "find_definition": return "[FILE] " + tool_find_definition(a, workspace)
@@ -14764,6 +14789,18 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                     log(f"The reply was a {_fc[0]} call written as text, and this chat can't run it - "
                         "said so instead", "warn")
                     content = nd_fakecall.cant(_fc[0])
+        if not calls and PORTABLE:
+            # "I can see your screen ..." / "I can generate a logo" with no such tool here (after7 quiz). See
+            # nd_fakecall.ability_claim.
+            try:
+                import nd_fakecall
+                _ab = nd_fakecall.ability_claim(content, _avail_names if PORTABLE else ())
+            except Exception as _ae:
+                _ab = None
+                log(f"ability check skipped: {_ae}", "warn")
+            if _ab:
+                log(f"Reply claims it can use {_ab}, which this chat doesn't have - said so instead", "warn")
+                content = nd_fakecall.cant(_ab)
         if not calls and PORTABLE and not all_tool_calls:
             # "Yes Chef! is open ..." with no tool run for this message (after6 quiz, 4B): nothing was done.
             # One nudge to do it for real or say so; then an honest line instead. See nd_fakecall.claimed.
