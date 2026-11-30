@@ -3237,6 +3237,10 @@ def web_fetch(url, max_chars=8000):
     except Exception as e:
         return f"[Web fetch error: {e}]"
 
+# Philibert: web searches allowed for one message (see the web_search tool dispatch)
+WEB_SEARCH_MAX = 3
+
+
 def web_search(query, max_results=5):
     """Search DuckDuckGo and return result snippets (no API key needed)."""
     try:
@@ -13384,7 +13388,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             "\n\nWHAT PHILIBERT'S CHAT CANNOT DO, whatever any list above says: see the screen, click or type on it, "
             "run commands, install or uninstall programs, change the volume or the computer's settings, delete "
             "files, post on the Group Board, send emails or messages, read the recipes inside Yes Chef! "
-            "(open it and they can search there), or set an alarm that goes off at a time"
+            "(open it and they can search there), change Philibert itself (its code, its program folder, how it "
+            "works - say so and don't go looking for its folder), or set an alarm that goes off at a time"
             + ("" if "generate_image" not in portable_drop() else
                ", or make pictures (Image Generation isn't set up on this computer)") +
             ". When asked for one of these, say so plainly in a sentence or two and offer what you can do "
@@ -13814,7 +13819,15 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                             "until they pass. Edit the code under test, then run the tests again.")
                 return tool_design_review(a, workspace)
             if name == "web_fetch":    return "[WEB] " + web_fetch(a.get("url",""))
-            if name == "web_search":   return "[WEB] " + web_search(a.get("query",""))
+            if name == "web_search":
+                if PORTABLE:
+                    # after6 quiz, 4B: "Install Krita for me" ran ten web searches before it said it couldn't.
+                    _readonly_run["web"] = _readonly_run.get("web", 0) + 1
+                    if _readonly_run["web"] > WEB_SEARCH_MAX:
+                        log(f"web_search refused - {WEB_SEARCH_MAX} already for this message", "warn")
+                        return (f"[REFUSED] That makes {WEB_SEARCH_MAX + 1} web searches for this message - no more. "
+                                "Answer from what the searches found, or tell them plainly you couldn't find it.")
+                return "[WEB] " + web_search(a.get("query",""))
             if name == "update_plan":  return tool_update_plan(session_id, a.get("steps"))
             if name == "read_file":    return "[FILE] " + fs_read_file(a.get("path",""), a.get("offset",0), a.get("limit"))
             if name == "computer_info": return "[INFO] " + computer_info()
@@ -14751,6 +14764,25 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                     log(f"The reply was a {_fc[0]} call written as text, and this chat can't run it - "
                         "said so instead", "warn")
                     content = nd_fakecall.cant(_fc[0])
+        if not calls and PORTABLE and not all_tool_calls:
+            # "Yes Chef! is open ..." with no tool run for this message (after6 quiz, 4B): nothing was done.
+            # One nudge to do it for real or say so; then an honest line instead. See nd_fakecall.claimed.
+            try:
+                import nd_fakecall
+                import nd_open
+                _cw = nd_fakecall.claimed(content, list(nd_open.NAMES.values()))
+            except Exception as _ce:
+                _cw = ""
+                log(f"claim check skipped: {_ce}", "warn")
+            if _cw and not _readonly_run.get("claim_nudged"):
+                _readonly_run["claim_nudged"] = True
+                log(f"Reply claims {_cw[:60]!r} but no tool ran for this message - one nudge", "warn")
+                convo.append({"role": "assistant", "content": content or ""})
+                convo.append({"role": "user", "content": nd_fakecall.claim_nudge(_cw)})
+                continue
+            if _cw:
+                log(f"Reply still claims {_cw[:60]!r} with no tool run - said it wasn't done", "warn")
+                content = nd_fakecall.NOT_DONE
         if not calls and workspace:
             calls = _salvage_code_blocks(content, workspace, _written_paths(all_tool_calls))
             if calls:

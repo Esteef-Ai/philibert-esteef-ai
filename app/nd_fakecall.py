@@ -85,3 +85,43 @@ def args_for(name, rest):
 
 def cant(name):
     return _CANT.get(name, _GENERIC)
+
+
+# ---- a thing claimed done when no tool ran --------------------------------------------------------------------
+# Measured 2026-11-29 (after6 quiz, 4B): "Find my sourdough recipe in Yes Chef." -> "Yes Chef! is open where you
+# can search for your sourdough recipe." with no tool call at all - nothing was opened. claimed() is only asked
+# about a reply when no tool has run for this message, so any "I've saved / it's open" in it is untrue.
+_DID = re.compile(r"\b(?:I've|I have|I've just|I just|I)\s+(?:now\s+|also\s+|successfully\s+)?(?:opened|saved|added|"
+                  r"created|written|wrote|deleted|removed|moved|renamed|installed|posted|sent|scheduled|booked|"
+                  r"updated|changed|set up|put)\b", re.I)
+_BEEN = re.compile(r"\b(?:has|have) (?:now )?been (?:successfully )?(?:opened|saved|added|created|written|deleted|"
+                   r"removed|moved|renamed|installed|posted|sent|scheduled|booked|updated|changed)\b", re.I)
+_DONE = re.compile(r"^\s*(?:Done|All done|All set)\b[\s!.,:-]", re.I)
+_THING = (r"(?:note|notes|file|folder|list|gig|reminder|venue|contact|song|setlist|bill|app|program|"
+          r"recipe|document|report|calendar)")
+_IS = r"(?:is|are) (?:now )?(?:open|saved|added|installed|posted|deleted|on your desktop)\b"
+
+
+def claimed(text, apps=()):
+    """The words that claim something was done ("I've saved", "Yes Chef! is open"), or "" when none do.
+    A bare "is open" counts only after one of Philibert's apps or a thing it keeps (a note, a gig, a file):
+    "the shop is open until 9" is an answer, not a claim."""
+    s = str(text or "")
+    for rx in (_DID, _BEEN, _DONE):
+        m = rx.search(s)
+        if m:
+            return m.group(0).strip()
+    names = "|".join(re.escape(a) for a in apps if a)
+    subj = rf"(?:{names}|(?:your|the|my) [\w' -]{{0,30}}?{_THING})" if names else rf"(?:your|the|my) [\w' -]{{0,30}}?{_THING}"
+    m = re.search(subj + r"[\w'! -]{0,12}?\s" + _IS, s, re.I)
+    return m.group(0).strip() if m else ""
+
+
+def claim_nudge(words):
+    return (f'You wrote "{words[:80]}", but no tool has run for this message, so nothing was opened, saved or '
+            "changed. If one of your tools can do it, call it now. If not, tell them plainly that it wasn't done "
+            "and what they can do instead.")
+
+
+NOT_DONE = ("I haven't actually done that yet - I said it was done without using my tools. Ask me again and "
+            "I'll do it properly.")
