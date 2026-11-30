@@ -299,7 +299,8 @@ def philibert_prompt():
            "You run from the user's drive on their own computer. Be warm, direct and "
            "brief: a simple question gets a short answer.\n")
     if getattr(_job_ctx, "phone_hands", None):
-        out += phone_hands_prompt(_job_ctx.phone_hands)
+        _h = _job_ctx.phone_hands
+        out += car_prompt(_h) if _h.get("car") else phone_hands_prompt(_h)
     elif getattr(_job_ctx, "tool_allow", None) is not None:
         # the phone chat: told up front, or a refused write came back as "the file has been created"
         out += ("THE USER IS ON THEIR PHONE, and from the phone you can only look things up (notes and memory, "
@@ -21055,6 +21056,56 @@ def phone_hands_prompt(d):
             "just say it.\n")
 
 
+def car_device(device_id):
+    """The EsteefAuto car screen registered as device_id and online, or None."""
+    for d in device_snapshot(include_offline=False):
+        if d["device_id"] == device_id and _devices.get(device_id, {}).get("via") == "esteefauto":
+            return dict(d, car=True)
+    return None
+
+
+def car_prompt(d):
+    """EsteefAuto: Phil on the car's screen, read aloud while the person drives."""
+    caps = "\n".join("  - " + cap_line(c) for c in d.get("capabilities", []))
+    who = str(_config.get("user_name") or "").strip() or "the user"
+    return ("RIGHT NOW YOU ARE IN THE CAR WITH " + who.upper() + ": they are driving and talking to you through "
+            "EsteefAuto on the car's screen. Your brain runs on their computer.\n"
+            "How to talk:\n"
+            "- Everything you write is read aloud while they drive. Plain spoken sentences only: no markdown, lists, "
+            "headings, emoji or links. Usually one to three short sentences.\n"
+            "- Never ask them to look at, read, tap or type anything. What they say comes from speech recognition, so a "
+            "word may be wrong - go by what they most likely meant.\n"
+            "- At most one question at a time, and only when you need their choice.\n"
+            "The car's actions - call each with device_action, device \"car\" (* = required):\n" + caps + "\n"
+            "How to help in the car:\n"
+            "- \"Take me to\", \"go to\", \"navigate to\": ONE navigate call. A saved place (home, work, or a name from "
+            "saved_places) goes by its address. \"Avoid tolls\", \"no highways\", \"no ferries\": set those flags to true "
+            "in the same navigate call. Asked to avoid tolls on the trip already under way: navigate again to the same "
+            "destination with avoid_tolls true.\n"
+            "- More than one stop: navigate with stops, in the order they will be driven.\n"
+            "- Finding something nearby or on the way (gas, coffee, food, a charger): search_map shows the places on "
+            "their map. When they want the best one, one that is open, or the cheapest, use web_search (where_am_i gives "
+            "the town), name one or two options in a sentence, and ask which; navigate only after they pick.\n"
+            "- Planning around something (a closure, a deadline, a stop on the way): you cannot see live traffic. Look "
+            "it up with web_search when it helps, say the choice in a sentence or two, and ask before changing the route.\n"
+            "- Never start a destination they did not ask for without asking first.\n"
+            "- Music and podcasts: media for play, pause, next and previous; play to find a song, artist, album, "
+            "playlist or podcast in their music app.\n"
+            "- Apps on the car screen: open_app.\n"
+            "- Their notes, memory, Band Manager and Yo Teach you can look up on the computer, but you cannot change "
+            "anything on the computer from the car.\n"
+            "- Say you did something only when the action's result says so. If an action failed, say so plainly.\n"
+            f"It is {time.strftime('%A %d %B %Y, %H:%M')} now. Asked the time or date, just say it.\n")
+
+
+def _car_chat_job(jid, model, messages, car):
+    """A turn from the car: Phil's lookups plus the car's own actions, never the computer's files."""
+    _job_ctx.phone_hands = car
+    _job_ctx.tool_allow = (PHONE_TOOLS - PC_FILE_TOOLS) | PHONE_HAND_TOOLS
+    _job_ctx.phone_job = jid
+    run_chat_job(jid, model, messages, None, False, set(), False, False, None)
+
+
 def device_register(body, via=""):
     """A device says who it is and what it can do. -> the reply it gets."""
     did = (body.get("device_id") or "").strip() or uuid.uuid4().hex[:10]
@@ -21161,6 +21212,10 @@ def _phone_serve(method, sub, body):
     # waits here for what the chat asks the phone to do (the device fabric, DEVICE FABRIC above)
     if op == "device_register":
         return js(device_register(body, via="philibert_app"))
+    # EsteefAuto, the car screen app on the same phone: a device of its own (platform "car"), so the
+    # Philibert phone app and the car never take each other's place
+    if op == "car_register":
+        return js(device_register(dict(body, platform="car"), via="esteefauto"))
     if op == "device_poll":
         r = device_poll(body)
         return js(r) if r is not None else js({"ok": False, "error": "unknown device - register first"}, 404)
@@ -21178,6 +21233,11 @@ def _phone_serve(method, sub, body):
             messages = _phone_messages(body.get("messages"), keep=60, chars=8000)
         elif kind == "summary":
             messages = _phone_messages(body.get("messages"), keep=1, chars=120000)
+        elif kind == "car":
+            messages = _phone_messages(body.get("messages"), keep=20, chars=4000)
+            car = car_device(str(body.get("device_id") or ""))
+            if not car:
+                return js({"ok": False, "msg": "The car isn't connected to Philibert yet - give it a moment and try again."})
         else:
             kind = ""
             messages = _phone_messages(body.get("messages"))
@@ -21192,6 +21252,9 @@ def _phone_serve(method, sub, body):
             _chat_status[jid] = {"stage": "thinking", "detail": "Queued...", "pct": 3, "start": time.time()}
         _update_chat_job(jid, status="running", started=time.time(), model=model,
                          prompt=messages[-1]["content"][:400])
+        if kind == "car":
+            threading.Thread(target=_car_chat_job, args=(jid, model, messages, car), daemon=True).start()
+            return js({"ok": True, "job": jid})
         if kind:
             if kind == "talk":
                 try:
