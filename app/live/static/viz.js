@@ -839,6 +839,7 @@
   function toScreenX(x) { return (x - cam.x) * cam.k + vaultW / 2; }
   function toScreenY(y) { return (y - cam.y) * cam.k + vaultH / 2; }
   // where a note is on the page, for the chat's memory spark (philibert.js); null when not shown
+  window.vizNoteTitle = function (id) { var nd = vaultById[id]; return nd ? nd.title : null; };
   window.vizNotePoint = function (id) {
     var nd = vaultById[id];
     if (!nd || !vaultW || !vaultH) return null;

@@ -41,7 +41,7 @@
   window.addEventListener("vault-focus", function (ev) {
     if (!ev.detail) { card.classList.remove("on"); return; }
     cardId = ev.detail;
-    document.getElementById("vault-card-t").textContent = stem(cardId);
+    document.getElementById("vault-card-t").textContent = (window.vizNoteTitle && window.vizNoteTitle(cardId)) || stem(cardId);
     card.classList.add("on");
   });
   document.getElementById("vault-card-open").addEventListener("click", function () { if (cardId) openNotesApp(cardId); });

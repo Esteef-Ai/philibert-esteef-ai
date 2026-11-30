@@ -440,16 +440,61 @@ def open_in_obsidian(vault, note_id=None):
 
 
 # --- one request -------------------------------------------------------------------------
+# Phil's Handbook: Philibert's own guides (nd_guides, app/guides) shown in Notes as read-only notes, in their
+# own folder, with ids no note in the vault can have. Notes draws their text in glyphs (notes.js).
+HANDBOOK_PREFIX = "@handbook/"
+HANDBOOK_FOLDER = "Phil's Handbook"
+HANDBOOK_NO = "Phil's Handbook is Philibert's own and can't be changed. Make a note of your own instead."
+
+
+def handbook_notes():
+    try:
+        import nd_guides
+        return nd_guides.handbook()
+    except Exception:
+        return []
+
+
+def _hb_id(x):
+    return str(x or "").startswith(HANDBOOK_PREFIX)
+
+
+def _hb_folder(x):
+    return str(x or "").strip().strip("/").split("/")[0].lower() == HANDBOOK_FOLDER.lower()
+
+
+def _handbook(op, body):
+    """The answer for an op that touches Phil's Handbook, or None for ordinary notes."""
+    b = body or {}
+    if op == "read" and _hb_id(b.get("id")):
+        g = next((g for g in handbook_notes() if HANDBOOK_PREFIX + g["id"] == b.get("id")), None)
+        if not g:
+            return {"ok": False, "msg": "no such note"}
+        return {"ok": True, "id": HANDBOOK_PREFIX + g["id"], "title": g["title"], "body": g["text"], "hash": "",
+                "mtime": g["mtime"], "backlinks": [], "outgoing": [], "handbook": True, "readonly": True}
+    if op in ("save", "rename", "trash", "obsidian") and _hb_id(b.get("id")):
+        return {"ok": False, "msg": HANDBOOK_NO}
+    if op in ("create", "mkdir", "rename") and _hb_folder(b.get("folder")):
+        return {"ok": False, "msg": HANDBOOK_NO}
+    return None
+
+
 def handle(body, vault, on_event=None):
     op = (body or {}).get("op", "")
     if not vault or not Path(vault).is_dir():
         return {"ok": False, "msg": "There is no notes folder yet."}
+    hb = _handbook(op, body)
+    if hb is not None:
+        return hb
     try:
+        if op == "tree":
+            t = tree(vault)
+            t["notes"] += [{"id": HANDBOOK_PREFIX + g["id"], "title": g["title"], "folder": HANDBOOK_FOLDER,
+                            "mtime": g["mtime"], "size": len(g["text"]), "handbook": True} for g in handbook_notes()]
+            return {"ok": True, **t}
         if op == "info":
             return {"ok": True, "vault": str(Path(vault).resolve()), "obsidian": obsidian_installed(),
                     "templates": templates(vault)}
-        if op == "tree":
-            return {"ok": True, **tree(vault)}
         if op == "read":
             return {"ok": True, **read(vault, body.get("id"))}
         if op == "save":

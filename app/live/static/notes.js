@@ -98,7 +98,8 @@
                '<div class="kids' + (closed ? " closed" : "") + '">' + html(node.folders[name], p, depth + 1) + "</div>";
       });
       node.notes.sort(function (a, b) { return a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1; }).forEach(function (n) {
-        out += '<div class="row note' + (st.cur && st.cur.id === n.id ? " active" : "") + '" draggable="true" data-id="' + esc(n.id) +
+        out += '<div class="row note' + (st.cur && st.cur.id === n.id ? " active" : "") + (n.handbook ? " hb" : "") +
+               '" draggable="' + (n.handbook ? "false" : "true") + '" data-id="' + esc(n.id) +
                '" title="' + esc(n.id) + '" style="padding-left:' + (12 + depth * 14) + 'px"><i class="dot"></i><span class="lbl">' + esc(n.title) + "</span></div>";
       });
       return out;
@@ -166,7 +167,8 @@
       return api("read", { id: id }).then(function (d) {
         if (!d.ok) { toast(d.msg || "That note could not be opened."); return; }
         st.cur = { id: d.id, title: d.title, hash: d.hash, crlf: d.body.indexOf("\r\n") >= 0,
-                   mtime: d.mtime, backlinks: d.backlinks };
+                   mtime: d.mtime, backlinks: d.backlinks, handbook: !!d.handbook };
+        setHandbook(st.cur.handbook);
         var keepPos = opts.quiet ? ed.selectionStart : 0;
         ed.value = d.body.replace(/\r\n/g, "\n");
         if (opts.quiet) ed.selectionStart = ed.selectionEnd = Math.min(keepPos, ed.value.length);
@@ -178,11 +180,11 @@
         renderTree();
         fillFolderSelect();
         refresh();
-        $("mtime").textContent = "edited " + ago(d.mtime);
+        $("mtime").textContent = d.handbook ? "Phil's Handbook - Philibert's own guide, read only" : "edited " + ago(d.mtime);
         $("btn-obsidian").textContent = st.info.obsidian ? "OPEN IN OBSIDIAN" : "GET OBSIDIAN";
         $("btn-obsidian").title = st.info.obsidian ? "Open this note in Obsidian"
           : "Obsidian is a free notes app that opens this vault too: get it from obsidian.md";
-        $("btn-obsidian").hidden = false;
+        $("btn-obsidian").hidden = !!d.handbook;
         history.replaceState(null, "", "#" + encodeURIComponent(d.id));
         if (!opts.quiet && !opts.keepFocus) {
           if (!ed.value.trim()) ed.focus();
@@ -197,7 +199,7 @@
 
   function refresh() {
     var text = ed.value;
-    preview.innerHTML = PhilMD.render(text);
+    preview.innerHTML = PhilMD.render(st.cur && st.cur.handbook ? glyphs(text) : text);
     preview.querySelectorAll("a.wl").forEach(function (a) {
       if (!resolve(a.getAttribute("data-note"))) a.classList.add("missing");
     });
@@ -281,6 +283,23 @@
   });
 
   /* ================= saving ================= */
+  /* Phil's Handbook (nd_notes HANDBOOK_*): Philibert's own guides, read-only, their words in braille letters -
+     Phil reads them; the person sees that they are there and what they are about (the title), not the text. */
+  var GLYPH = "\u2801\u2803\u2809\u2819\u2811\u280b\u281b\u2813\u280a\u281a\u2805\u2807\u280d\u281d\u2815\u280f\u281f\u2817\u280e\u281e\u2825\u2827\u283a\u282d\u283d\u2835";
+  function glyphs(text) {
+    return String(text).replace(/[a-z]/gi, function (c) { return GLYPH[c.toLowerCase().charCodeAt(0) - 97]; });
+  }
+  function isHandbook(id) { return String(id || "").indexOf("@handbook/") === 0; }
+  function setHandbook(on) {
+    document.body.classList.toggle("handbook", on);
+    ed.readOnly = on; titleEl.readOnly = on;
+    panes.className = "panes " + (on ? "read" : st.mode);
+    $("tools").style.display = on || st.mode === "read" ? "none" : "";
+    $("modes").style.visibility = on ? "hidden" : "";
+    $("status").style.display = on ? "none" : "";                  // never saved, never moved
+    $("folder").parentNode.style.display = on ? "none" : "";
+  }
+
   function setDirty(d, state) {
     st.dirty = d;
     var s = $("status");
@@ -298,7 +317,7 @@
 
   function saveNow(force) {
     clearTimeout(st.timer);
-    if (!st.cur || (!st.dirty && !force)) return Promise.resolve();
+    if (!st.cur || st.cur.handbook || (!st.dirty && !force)) return Promise.resolve();
     if (st.saving) return st.saving;
     var cur = st.cur, text = ed.value;
     var body = cur.crlf ? text.replace(/\n/g, "\r\n") : text;
@@ -456,6 +475,8 @@
   document.addEventListener("click", function (ev) { if (!menu.contains(ev.target) && !ev.target.closest("#btn-more")) hideMenu(); });
 
   function noteMenu(id) {
+    if (isHandbook(id)) return [{ label: "Phil's Handbook" }, { text: "Open", run: function () { openNote(id); } },
+                                { text: "Philibert's own guide - it can't be changed", run: function () {} }];
     return [
       { label: stem(id) },
       { text: "Open", run: function () { openNote(id); } },
@@ -603,6 +624,7 @@
   function setMode(m) {
     st.mode = m;
     keep("notes.mode", m);
+    if (st.cur && st.cur.handbook) return;
     panes.className = "panes " + m;
     document.querySelectorAll("#modes button").forEach(function (b) { b.classList.toggle("on", b.dataset.mode === m); });
     $("tools").style.display = m === "read" ? "none" : "";

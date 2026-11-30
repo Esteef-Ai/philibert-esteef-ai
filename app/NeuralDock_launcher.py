@@ -17478,6 +17478,19 @@ def vault_graph():
                       "folder": str(Path(rel).parent.as_posix()) if rel else "",
                       "type": str(fm.get("type") or ""), "project": str(fm.get("project") or ""),
                       "links": sorted(set(l for l in links if l)), "mtime": mt})
+    if PORTABLE:
+        # Phil's Handbook (nd_notes, app/guides): Philibert's own guides, a group of their own on the map.
+        # "How Phil works" sits in the middle of it, linked to each app's guide.
+        try:
+            import nd_notes
+            hb = nd_notes.handbook_notes()
+            core = [nd_notes.HANDBOOK_PREFIX + g["id"] for g in hb if g.get("always")]
+            for g in hb:
+                nid = nd_notes.HANDBOOK_PREFIX + g["id"]
+                notes.append({"id": nid, "title": g["title"], "folder": nd_notes.HANDBOOK_FOLDER, "type": "handbook",
+                              "project": "", "links": [] if g.get("always") else core, "mtime": g["mtime"]})
+        except Exception as e:
+            log(f"handbook skipped on the notes map: {e}", "warn")
     return {"vault": str(o.vault), "notes": notes}
 
 

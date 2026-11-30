@@ -16,6 +16,9 @@ from pathlib import Path
 
 GUIDES = Path(__file__).resolve().parent / "guides"
 MAX_GUIDES, MAX_CHARS = 2, 2600
+MAX_ALWAYS = 3200
+# guides read inside their own app, which name no app themselves
+TITLES = {"tubeloader": "Android Bully", "yeschef": "Yes Chef!"}          # "always: yes" guides (how Phil works, its tools): in every request that has tools
 _FRONT = re.compile(r"\A---\r?\n(.*?)\r?\n---\r?\n?", re.DOTALL)
 _cache = {}
 
@@ -42,10 +45,46 @@ def load(folder=None):
             rx = re.compile(r"\b(" + "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in words) + r")\b", re.I) \
                 if words else None
             hit = (m, {"id": p.stem, "app": meta.get("app") or p.stem, "words": rx,
+                       "always": meta.get("always", "").lower() in ("yes", "true", "1"),
+                       # general guides (this computer, the internet ...) give way to an app's own on a tie
+                       "general": meta.get("general", "").lower() in ("yes", "true", "1"),
+                       "title": meta.get("title") or meta.get("app") or p.stem, "mtime": m,
                        "text": text[fm.end():].strip() if fm else text.strip()})
             _cache[str(p)] = hit
-        if hit[1]["words"] is not None:
+        if hit[1]["words"] is not None and not hit[1]["always"]:
             out.append(hit[1])
+    return out
+
+
+def always(folder=None):
+    """The guides with "always: yes": how Phil works and its tools, in every request that has tools."""
+    load(folder)
+    d = Path(folder) if folder else GUIDES
+    return [h[1] for k, h in sorted(_cache.items()) if Path(k).parent == d and h[1]["always"] and Path(k).exists()]
+
+
+def handbook(folder=None):
+    """Every guide, for Phil's Handbook in Notes: [{id, title, text, mtime}] - the in-app ones too."""
+    d = Path(folder) if folder else GUIDES
+    load(folder)
+    out = []
+    for p in sorted(d.glob("*.md")) if d.is_dir() else []:
+        h = _cache.get(str(p))
+        if not h:
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            fm = _FRONT.match(text)
+            meta = dict(line.partition(":")[::2] for line in fm.group(1).splitlines()) if fm else {}
+            meta = {k.strip().lower(): v.strip() for k, v in meta.items()}
+            h = (p.stat().st_mtime, {"id": p.stem, "title": meta.get("title") or meta.get("app") or TITLES.get(p.stem, p.stem),
+                                     "always": meta.get("always", "").lower() in ("yes", "true", "1"),
+                                     "mtime": p.stat().st_mtime, "text": text[fm.end():].strip() if fm else text.strip()})
+        g = h[1]
+        title = g["title"] if g["title"] != g["id"] else TITLES.get(g["id"], g["id"])
+        out.append({"id": g["id"], "title": title, "text": g["text"], "mtime": g["mtime"], "always": g["always"]})
+    out.sort(key=lambda g: (not g["always"], g["title"].lower()))
     return out
 
 
@@ -56,20 +95,24 @@ def pick(text, history=None, folder=None):
     for g in load(folder):
         n = len(g["words"].findall(str(text or ""))) * 2 + len(g["words"].findall(probe))
         if n:
-            scored.append((n, g))
+            scored.append((n - 0.5 if g.get("general") else n, g))
     scored.sort(key=lambda s: -s[0])
     return [g for _, g in scored[:MAX_GUIDES]]
 
 
 def block(text, history=None, folder=None):
     """The system-prompt text for this message ("" when it is about none of the apps)."""
-    gs = pick(text, history, folder)
-    if not gs:
-        return ""
     parts = []
-    for g in gs:
+    for g in always(folder):                     # how Phil works: every request that has tools
+        body = g["text"]
+        if len(body) > MAX_ALWAYS:
+            body = body[:MAX_ALWAYS].rsplit("\n", 1)[0]
+        parts.append(f"{g['title'].upper()} (Philibert's own handbook - follow it):\n{body}")
+    for g in pick(text, history, folder):
         body = g["text"]
         if len(body) > MAX_CHARS:
             body = body[:MAX_CHARS].rsplit("\n", 1)[0]
         parts.append(f"HOW {g['app'].upper()} WORKS (Philibert's guide - follow it over your own guesses):\n{body}")
+    if not parts:
+        return ""
     return "\n\n" + "\n\n".join(parts) + "\n"
