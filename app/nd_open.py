@@ -35,7 +35,8 @@ APPS = {
     "spacemap": ["spacemap", "space map", "disk map"],
     # "open my recipes app": "app" and "my" are trimmed first, so "recipes" itself must name it (2026-11-29 after2:
     # it fell through to a note and opened Banana bread)
-    "yeschef": ["yes chef", "yes chef!", "recipe app", "recipes app", "recipes", "recipe", "recipe book", "cookbook"],
+    "yeschef": ["yes chef", "yes chef!", "recipe app", "recipes app", "recipes", "recipe", "recipe book", "cookbook",
+                "cooking app", "cooking"],
     "vault": ["retro vault", "games", "emulator"],
     "board": ["group board", "message board", "board"],
     "feedback": ["feedback shooter", "feedback"],

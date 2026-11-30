@@ -13369,7 +13369,7 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             import nd_guides
             _prev = [str(m.get("content") or "") for m in (messages or [])[:-1]
                      if isinstance(m, dict) and m.get("role") == "user"]
-            _gb = nd_guides.block(_last_user, _prev)
+            _gb = nd_guides.block(_last_user, _prev, model=model)
             if _gb:
                 system_content += _gb
                 log("App guide for this message: " + ", ".join(g["app"] for g in nd_guides.pick(_last_user, _prev)), "info")
@@ -13383,7 +13383,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
         system_content += (
             "\n\nWHAT PHILIBERT'S CHAT CANNOT DO, whatever any list above says: see the screen, click or type on it, "
             "run commands, install or uninstall programs, change the volume or the computer's settings, delete "
-            "files, post on the Group Board, send emails or messages, or set an alarm that goes off at a time"
+            "files, post on the Group Board, send emails or messages, read the recipes inside Yes Chef! "
+            "(open it and they can search there), or set an alarm that goes off at a time"
             + ("" if "generate_image" not in portable_drop() else
                ", or make pictures (Image Generation isn't set up on this computer)") +
             ". When asked for one of these, say so plainly in a sentence or two and offer what you can do "
