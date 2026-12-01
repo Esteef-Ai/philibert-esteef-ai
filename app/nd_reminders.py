@@ -169,7 +169,11 @@ def _find(items, a):
     return None
 
 
-def tool(name, a, data_dir, now=None):
+# the person asked for a reminder in Band Manager ("a band reminder", "in Band Manager", "for the band")
+_BAND = re.compile(r"\bband(?:'s)? (?:manager|reminder|to-?do)|\bband manager\b|\bfor the band\b|\bthe band'?s list\b", re.I)
+
+
+def tool(name, a, data_dir, now=None, band_db=None, asked=""):
     now = now or datetime.now()
     a = a or {}
     with _lock:
@@ -198,6 +202,20 @@ def tool(name, a, data_dir, now=None):
                         "(for example 'tomorrow at 3' or 'Friday morning') with ask_user, then call remind_save again.")
             if when < now - timedelta(minutes=1):
                 return f"[ERROR] {say_when(when, now)} has already passed. Ask them when they meant."
+            if band_db and _BAND.search(str(asked or "")):
+                # "Add a band reminder to order more T-shirts by Friday" (after9 quiz, 4B): it belongs in Band
+                # Manager's own list, which pops up on its day too (alerts). Saved there, not here.
+                try:
+                    import nd_band
+                    con = nd_band.connect(band_db)
+                    try:
+                        nd_band.save(con, "reminders", {"text": text[:300], "due": when.date().isoformat()})
+                    finally:
+                        con.close()
+                    return (f"[OK] Added to Band Manager's reminders: \"{text[:120]}\" - "
+                            f"{say_when(when, now).split(' at ')[0]}. It pops up on Philibert's desktop that morning.")
+                except Exception as e:
+                    return f"[ERROR] Band Manager couldn't save it: {e}"
             rid = max([int(r["id"]) for r in items] + [0]) + 1
             items.append({"id": rid, "text": text[:300], "due": when.isoformat(timespec="minutes"), "done": False,
                           "created": now.isoformat(timespec="minutes")})

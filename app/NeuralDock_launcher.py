@@ -13899,7 +13899,13 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                                                   said=nd_notes.secret_tokens(_last_user))
             if name in ("remind_save", "remind_info"):
                 import nd_reminders
-                return "[REMINDERS] " + nd_reminders.tool(name, a, _CONFIG_DIR)
+                try:
+                    import nd_bands
+                    _rbdb = nd_bands.db_path(_CONFIG_DIR)
+                except Exception:
+                    _rbdb = None
+                # "a band reminder" goes into Band Manager's own list (nd_reminders._BAND)
+                return "[REMINDERS] " + nd_reminders.tool(name, a, _CONFIG_DIR, band_db=_rbdb, asked=_last_user)
             if name == "open_item":
                 import nd_open
                 return nd_open.tool(a, _open_ctx())
@@ -15801,6 +15807,25 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                         "same call, so re-running the request as written will not help. "
                         "Change the request: name the exact file and edit you want, or split "
                         "it into a smaller step."))
+            if PORTABLE:
+                # after9 quiz, 4B: "Which classes do I teach?" -> teach_info classes 5 times, and the person got
+                # the report above ("name the file and the exact change you want"). The answer was already in
+                # the first result: one last turn with no tools, answering from what came back.
+                _facts = "\n\n".join(f"{t['tool']} {t['arg']}:\n{str(t.get('result') or '')[:1500]}"
+                                     for t in all_tool_results[-6:])
+                _ask = list(convo) + [{"role": "user", "content": (
+                    "You kept asking your tools the same thing, so there are no more tools for this message. "
+                    "This is what they already returned:\n\n" + (_facts or "(nothing)") + "\n\nNow answer the "
+                    "person's last message from that, warmly and in plain words. If it doesn't answer it, say "
+                    "plainly what you couldn't find. Don't mention tools.")}]
+                try:
+                    _ans = (ollama_chat(model, _ask) or "").strip()
+                except Exception as _se:
+                    _ans = ""
+                    log(f"stuck: the no-tools answer failed: {_se}", "warn")
+                log("Stuck on one call - answered from what the tools already returned", "warn")
+                final = _ans or ("I got stuck looking that up and stopped myself. Could you ask me again a "
+                                 "little differently?")
             break
         # `arg` is a 120-char JSON dump for display. `path` is the real argument,
         # kept separately because the dead-end report needs to STAT the file, and
