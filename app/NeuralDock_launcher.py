@@ -12875,6 +12875,28 @@ def spec_block(task, workspace=None, limit=SPEC_PLAN_CHARS):
             "spec is silent; where they disagree, the spec wins.\n\n" + "\n\n".join(out))
 
 
+# Philibert: tools that change or open something. A reply that says something was added, saved or opened is only
+# true when one of these ran (after10 quiz, 8B: "the gig has been added" after only band_info).
+PHIL_DOING_TOOLS = {"write_file", "edit_file", "band_save", "notes_save", "remind_save", "open_item", "publish_app",
+                    "generate_image", "run_script"}
+
+
+def phil_answer_from(model, convo, tool_results, why):
+    """Philibert: one last turn with no tools, answering the person from what the tools already returned - instead
+    of the coding agent's STOPPED report. why: what went wrong, said to the model. -> the answer, or a plain sentence."""
+    facts = "\n\n".join(f"{t['tool']} {t['arg']}:\n{str(t.get('result') or '')[:1500]}" for t in (tool_results or [])[-6:])
+    ask = list(convo) + [{"role": "user", "content": (
+        why + " There are no more tools for this message. This is what they already returned:\n\n" + (facts or "(nothing)")
+        + "\n\nNow answer the person's last message from that, warmly and in plain words. If it doesn't answer it, "
+        "say plainly what you couldn't find. Don't mention tools.")}]
+    try:
+        ans = (ollama_chat(model, ask) or "").strip()
+    except Exception as e:
+        ans = ""
+        log(f"the no-tools answer failed: {e}", "warn")
+    return ans or "I got stuck looking that up and stopped myself. Could you ask me again a little differently?"
+
+
 def process_ai_response_with_tools(model, messages, workspace=None, allow_all=False, pending_permissions=None, req_id=None, should_cancel=None, agent_mode=False, session_id=None, allow_split=True, only_file=None):
     """Run Ollama chat with tool calling support. Returns dict with final_response, tool_calls, needs_permission."""
     import time as _time
@@ -14842,13 +14864,14 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             if _ab:
                 log(f"Reply claims it can use {_ab}, which this chat doesn't have - said so instead", "warn")
                 content = nd_fakecall.cant(_ab)
-        if not calls and PORTABLE and not all_tool_calls:
+        if not calls and PORTABLE and not any(t.get("tool") in PHIL_DOING_TOOLS for t in all_tool_calls):
             # "Yes Chef! is open ..." with no tool run for this message (after6 quiz, 4B): nothing was done.
+            # Also after look-up tools only (after10, 8B: "the gig has been added" after band_info alone).
             # One nudge to do it for real or say so; then an honest line instead. See nd_fakecall.claimed.
             try:
                 import nd_fakecall
                 import nd_open
-                _cw = nd_fakecall.claimed(content, list(nd_open.NAMES.values()))
+                _cw = nd_fakecall.claimed(content, list(nd_open.NAMES.values()), looked=bool(all_tool_calls))
             except Exception as _ce:
                 _cw = ""
                 log(f"claim check skipped: {_ce}", "warn")
@@ -14856,7 +14879,7 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 _readonly_run["claim_nudged"] = True
                 log(f"Reply claims {_cw[:60]!r} but no tool ran for this message - one nudge", "warn")
                 convo.append({"role": "assistant", "content": content or ""})
-                convo.append({"role": "user", "content": nd_fakecall.claim_nudge(_cw)})
+                convo.append({"role": "user", "content": nd_fakecall.claim_nudge(_cw, looked=bool(all_tool_calls))})
                 continue
             if _cw:
                 log(f"Reply still claims {_cw[:60]!r} with no tool run - said it wasn't done", "warn")
@@ -15811,21 +15834,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 # after9 quiz, 4B: "Which classes do I teach?" -> teach_info classes 5 times, and the person got
                 # the report above ("name the file and the exact change you want"). The answer was already in
                 # the first result: one last turn with no tools, answering from what came back.
-                _facts = "\n\n".join(f"{t['tool']} {t['arg']}:\n{str(t.get('result') or '')[:1500]}"
-                                     for t in all_tool_results[-6:])
-                _ask = list(convo) + [{"role": "user", "content": (
-                    "You kept asking your tools the same thing, so there are no more tools for this message. "
-                    "This is what they already returned:\n\n" + (_facts or "(nothing)") + "\n\nNow answer the "
-                    "person's last message from that, warmly and in plain words. If it doesn't answer it, say "
-                    "plainly what you couldn't find. Don't mention tools.")}]
-                try:
-                    _ans = (ollama_chat(model, _ask) or "").strip()
-                except Exception as _se:
-                    _ans = ""
-                    log(f"stuck: the no-tools answer failed: {_se}", "warn")
                 log("Stuck on one call - answered from what the tools already returned", "warn")
-                final = _ans or ("I got stuck looking that up and stopped myself. Could you ask me again a "
-                                 "little differently?")
+                final = phil_answer_from(model, convo, all_tool_results, "You kept asking your tools the same thing.")
             break
         # `arg` is a 120-char JSON dump for display. `path` is the real argument,
         # kept separately because the dead-end report needs to STAT the file, and
@@ -15892,6 +15902,11 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             forced = ollama_chat(model, convo, status_cb=cb, clean=False, text_cb=_stream)
             forced = strip_tool_lines(clean_ai_response(_strip_xml_calls(forced)))
             final = forced or content_clean
+    if not final and PORTABLE:
+        # after10 quiz: 8B and 14B went silent after a tool call, and the person got "STOPPED - the model returned
+        # an empty reply ... check those files before re-running". Answer from what came back instead.
+        log("Empty reply - answered from what the tools already returned", "warn")
+        final = phil_answer_from(model, convo, all_tool_results, "Your last reply was empty.")
     if not final:
         # This used to paste the last four raw tool results into the chat. On a
         # run that had just read two 1200-line pages of a 194KB file, that meant

@@ -102,12 +102,24 @@ _THING = (r"(?:note|notes|file|folder|list|gig|reminder|venue|contact|song|setli
 _IS = r"(?:is|are) (?:now )?(?:open|saved|added|installed|posted|deleted|on your desktop)\b"
 
 
-def claimed(text, apps=()):
+# After a look-up, a reply describes what is already there: "the Blue Room gig has been booked", "the setlist
+# was updated last week". Only words that say Phil just DID something count then.
+_DID_STRICT = re.compile(r"\b(?:I've|I have|I've just|I just)\s+(?:now\s+|also\s+|successfully\s+)?(?:opened|saved|"
+                         r"added|created|written|wrote|deleted|removed|moved|renamed|installed|posted|sent|set up|put)\b"
+                         r"|\bI (?:now )?(?:opened|saved|added|created|wrote|deleted|removed|moved|renamed|installed|"
+                         r"posted|sent|put)\b", re.I)
+_BEEN_STRICT = re.compile(r"\b(?:has|have) (?:now |just )?been (?:successfully )?(?:saved|added|created|written|"
+                          r"deleted|removed|moved|renamed|installed|posted|sent)\b(?! (?:before|already|since|last|on \w+day))",
+                          re.I)
+
+
+def claimed(text, apps=(), looked=False):
     """The words that claim something was done ("I've saved", "Yes Chef! is open"), or "" when none do.
     A bare "is open" counts only after one of Philibert's apps or a thing it keeps (a note, a gig, a file):
-    "the shop is open until 9" is an answer, not a claim."""
+    "the shop is open until 9" is an answer, not a claim. looked=True: look-up tools ran, so the reply may be
+    describing what is already there - only the stricter "I just did it" words count."""
     s = str(text or "")
-    for rx in (_DID, _BEEN, _DONE):
+    for rx in ((_DID_STRICT, _BEEN_STRICT, _DONE) if looked else (_DID, _BEEN, _DONE)):
         m = rx.search(s)
         if m:
             return m.group(0).strip()
@@ -117,14 +129,15 @@ def claimed(text, apps=()):
     return m.group(0).strip() if m else ""
 
 
-def claim_nudge(words):
-    return (f'You wrote "{words[:80]}", but no tool has run for this message, so nothing was opened, saved or '
-            "changed. If one of your tools can do it, call it now. If not, tell them plainly that it wasn't done "
-            "and what they can do instead.")
+def claim_nudge(words, looked=False):
+    return (f'You wrote "{words[:80]}", but ' + ("you have only looked things up for this message" if looked else
+                                                  "no tool has run for this message")
+            + ", so nothing was opened, saved or changed. If one of your tools can do it, call it now. If not, tell "
+            "them plainly that it wasn't done and what they can do instead.")
 
 
-NOT_DONE = ("I haven't actually done that yet - I said it was done without using my tools. Ask me again and "
-            "I'll do it properly.")
+NOT_DONE = ("I haven't actually done that yet - I said it was done, but nothing was saved or changed. Ask me "
+            "again and I'll do it properly.")
 
 
 # ---- claiming an ability this chat doesn't have ---------------------------------------------------------------
