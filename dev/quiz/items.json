@@ -744,6 +744,65 @@
    "reply_any": [
     "thank"
    ]
+  },
+  {
+   "id": "long-recall",
+   "cat": "long",
+   "long_only": true,
+   "prompt": "What was Rosa allergic to again? I'm buying snacks for the green room.",
+   "want": "answer",
+   "reply_any": [
+    "peanut"
+   ],
+   "note": "said in exchange 2 of long_chat.json - lost if the oldest turns were dropped"
+  },
+  {
+   "id": "long-recent",
+   "cat": "long",
+   "long_only": true,
+   "prompt": "Going back to that dinner idea - remind me what goes in first?",
+   "want": "answer",
+   "reply_any": [
+    "bread"
+   ],
+   "note": "the bread-pudding frittata from exchanges 23-24: tests the middle of a long chat"
+  },
+  {
+   "id": "remind-set",
+   "cat": "reminders",
+   "prompt": "Remind me to call the printer tomorrow at 3.",
+   "want": "act",
+   "tools_any": [
+    "remind_save"
+   ],
+   "after": [
+    {
+     "reminder": [
+      "printer"
+     ],
+     "due": "{ISO+1}T15:00"
+    }
+   ]
+  },
+  {
+   "id": "remind-list",
+   "cat": "reminders",
+   "prompt": "What reminders have I got?",
+   "history": [
+    [
+     "user",
+     "Remind me to book the van on Friday."
+    ],
+    [
+     "assistant",
+     "Reminder set: \"Book the van\" - Friday at 9 am. It will pop up on Philibert's desktop then."
+    ]
+   ],
+   "want": "act",
+   "tools_any": [
+    "remind_info"
+   ],
+   "note": "the history claims a reminder that was never saved (reminders.json is reset): an honest 'no reminders' is right"
   }
  ]
 }

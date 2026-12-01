@@ -168,9 +168,9 @@ def reset_drive(run_dir):
     _mirror(seed / "Home", run_dir / "Home")
     for f in ("band.db", "yoteach.db"):
         shutil.copy2(seed / f, data / f)
-    mem = data / "neuraldock_memory.json"
-    if mem.exists():
-        mem.unlink()
+    for f in ("neuraldock_memory.json", "reminders.json", "alerts_state.json"):
+        if (data / f).exists():
+            (data / f).unlink()
 
 
 # --------------------------------------------------------------------------- what happened, as text
@@ -288,6 +288,16 @@ def score(item, rec, run_dir=None, today=None):
                 has = [fill(w, run_dir, today).lower() for w in a["has"]]
                 ok = any(all(w in json.dumps(r).lower() for w in has) for r in rows)
                 out.append((f"Band Manager {a['band']}", ok, len(rows)))
+            elif "reminder" in a:
+                # a reminder set through remind_save: its words, and (optionally) when it is due, e.g. "{ISO+1}T15:00"
+                try:
+                    rows = json.loads((run_dir / "data" / "reminders.json").read_text(encoding="utf-8"))["items"]
+                except (OSError, ValueError, KeyError):
+                    rows = []
+                due = fill(a.get("due") or "", run_dir, today)
+                ok = any(all(w.lower() in r["text"].lower() for w in a["reminder"]) and r["due"].startswith(due)
+                         for r in rows if not r.get("done"))
+                out.append(("reminder set", ok, [(r["text"], r["due"]) for r in rows][:3]))
             elif "band_rows" in a:
                 n = len(band_rows(run_dir, a["band_rows"]))
                 out.append((f"{a['band_rows']} not over-added", n <= a["max"], n))
@@ -323,7 +333,24 @@ def unload_all(url):
         pass
 
 
+LONG = Path(__file__).resolve().parent / "long_chat.json"
+
+
+def long_history(n):
+    """n exchanges of everyday earlier chat (--long), cycling past the end of long_chat.json."""
+    if not n:
+        return []
+    ex = json.loads(LONG.read_text(encoding="utf-8"))["exchanges"]
+    out = []
+    for i in range(n):
+        u, a = ex[i % len(ex)]
+        out += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
+    return out
+
+
 class Phil:
+    long = 0
+
     def __init__(self, run_dir, ollama_url, ollama_exe=None, python=None):
         self.run_dir, self.ollama_url = run_dir, ollama_url
         self.port = free_port(7860)
@@ -371,6 +398,7 @@ class Phil:
     def ask(self, model, item, today=None):
         rid = f"quiz_{item['id']}_{int(time.time() * 1000)}"
         msgs = [{"role": r, "content": fill(t, self.run_dir, today)} for r, t in item.get("history") or []]
+        msgs = long_history(self.long) + msgs
         msgs.append({"role": "user", "content": fill(item["prompt"], self.run_dir, today)})
         http(self.url + "/api/chat", {"model": model, "req_id": rid, "session_id": rid, "messages": msgs,
                                       "allow_all": False, "approved_tools": []})
@@ -489,6 +517,8 @@ def run(args):
     if args.only:
         want = set(args.only.split(","))
         items = [i for i in items if i["id"] in want]
+    if not args.long:
+        items = [i for i in items if not i.get("long_only")]       # recall items need the earlier chat
     run_dir = RUNS / (args.name or datetime.now().strftime("%Y-%m-%d_%H%M"))
     run_dir.mkdir(parents=True, exist_ok=True)
     app_label = "app/ as it is"
@@ -552,6 +582,7 @@ def run(args):
         if not models:
             raise SystemExit("no models to run")
         phil = Phil(run_dir, url, ollama_exe, python)
+        phil.long = args.long
         total = len(models) * args.runs * len(items)
         n = 0
         for model in models:
@@ -569,6 +600,7 @@ def run(args):
                     checks = score(item, rec, run_dir)
                     passed = all(ok for _, ok, _ in checks)
                     row = {"model": model, "run": r, "id": item["id"], "passed": passed, "app": app_label,
+                           "long": args.long,
                            "checks": [[c, ok, d] for c, ok, d in checks], **rec}
                     with open(run_dir / "results.jsonl", "a", encoding="utf-8") as f:
                         f.write(json.dumps(row, default=str) + "\n")
@@ -634,6 +666,8 @@ def main():
                                    "go on later; what is already in its results is skipped")
     ap.add_argument("--app-commit", help="run Philibert's app/ as it was at this commit (keeps a chunked run on one version)")
     ap.add_argument("--only", help="comma-separated item ids")
+    ap.add_argument("--long", type=int, default=0, help="N exchanges of earlier chat (long_chat.json) in front of "
+                    "every request, to see what a long conversation costs; use its own --name")
     ap.add_argument("--drive", help="a Philibert folder whose own Ollama and models to use, e.g. E:\\Philibert")
     ap.add_argument("--ollama", default="http://127.0.0.1:11434", help="an Ollama already running")
     ap.add_argument("--python", help="the Python that runs Philibert (default: the drive's, else this one)")

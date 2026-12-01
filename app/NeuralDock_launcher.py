@@ -296,6 +296,8 @@ def philibert_prompt():
            "add something to a note or list, use notes_save (never write_file, and never guess a folder). "
            "To open one of Philibert's apps, a note, a file, a folder or a program, call open_item - and say it is "
            "open only when that returned [OK]. "
+           "\"Remind me to...\" is remind_save, with the time in their own words; it pops up on Philibert's desktop "
+           "then. remind_info lists their reminders. "
            "You run from the user's drive on their own computer. Be warm, direct and "
            "brief: a simple question gets a short answer.\n")
     if getattr(_job_ctx, "phone_hands", None):
@@ -3245,28 +3247,13 @@ LOOK_MAX = 8
 
 
 def web_search(query, max_results=5):
-    """Search DuckDuckGo and return result snippets (no API key needed)."""
+    """Look something up online - see nd_websearch (weather, rates, versions, news, Wikipedia).
+
+    2026-11-30: this used to scrape html.duckduckgo.com, which now answers every program with a
+    "select the ducks" challenge: 0 results for 12 everyday questions. We don't get round it."""
     try:
-        import urllib.parse as _up
-        import urllib.request as _ur
-        import re
-        q = _up.quote_plus(query)
-        url = f"https://html.duckduckgo.com/html/?q={q}"
-        headers = {"User-Agent": "Mozilla/5.0 NeuralDock/3.1"}
-        req = _ur.Request(url, headers=headers)
-        with _ur.urlopen(req, timeout=15) as r:
-            html = r.read().decode("utf-8", errors="replace")
-        # Extract result snippets
-        results = []
-        for m in re.finditer(r'class="result__snippet"[^>]*>(.*?)</a>', html, re.DOTALL):
-            text = re.sub(r"<[^>]+>", "", m.group(1)).strip()
-            if text: results.append(text)
-        for m in re.finditer(r'class="result__url"[^>]*>(.*?)</span>', html, re.DOTALL):
-            if len(results) < max_results:
-                url_text = re.sub(r"<[^>]+>", "", m.group(1)).strip()
-                if url_text and not any(url_text in r for r in results):
-                    results.append(f"[URL: {url_text}]")
-        return " | ".join(results[:max_results]) if results else "[No results found]"
+        import nd_websearch
+        return nd_websearch.search(query, home=str(_config.get("home_place") or ""))
     except Exception as e:
         return f"[Search error: {e}]"
 
@@ -7470,6 +7457,8 @@ TOOL_TIERS = {
     "list_dir":"green", "read_file":"green", "search_files":"green", "computer_info":"green",
     "band_info":"green", "band_save":"yellow", "teach_info":"green", "memory_search":"green",
     "notes_info":"green", "notes_save":"yellow",
+    # a reminder only pops up later, and can be changed or deleted: no approval card (nd_reminders)
+    "remind_save":"green", "remind_info":"green",
     # opening an app, note, file or folder only shows it; starting a PROGRAM asks, each time (_needs_for)
     "open_item":"green",
     "find_definition":"green", "find_references":"green",
@@ -10203,6 +10192,8 @@ TOOL_SCHEMAS = [
   {"type":"function","function":{"name":"band_save","description":"Add or change a record in the user's Band Manager (the user approves it). table: gigs | tours | venues | contacts | suppliers | songs | setlists | merch | money | bills | reminders. fields: the values - gigs {date YYYY-MM-DD, venue_id, tour_id, title, status idea|hold|confirmed|played|cancelled, fee, load_in HH:MM, set_time HH:MM, set_length minutes, notes}; tours {name, starts, ends}; suppliers {name, kind, person, phone, email, website}; bills {what, supplier_id, amount, due, category, tour_id, gig_id, paid 0|1 - paying books the expense in money}; venues {name, address, city, capacity}; contacts {name, role, phone, email}; songs {title, key, bpm, length_sec}; merch {name, variant, price, stock}; money {date, kind income|expense, amount, category, gig_id}; reminders {text, due}. Give id to change an existing record. Look ids up with band_info first.","parameters":{"type":"object","properties":{"table":{"type":"string"},"fields":{"type":"object"},"id":{"type":"integer"}},"required":["table","fields"]}}},
   {"type":"function","function":{"name":"memory_search","description":"Search the user's own notes and memory (the notes folder) for the answer to a question about them, their work, people or plans. Use it whenever the user asks you to check, look in or remember your memory or notes, and whenever the notes shown above do not clearly answer a question about the user. Answer from what it returns, and say so when nothing matches - never guess.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"What to look for, in the user's words, e.g. 'Student D memory aid' or 'Ecuador trip dates'"}},"required":["query"]}}},
   {"type":"function","function":{"name":"notes_info","description":"The user's notes (the Notes app). what=find: which notes mention something, with a snippet (use it for any question about what they wrote down, their plans, people, recipes, lists or ideas). what=read: one note in full, by its title. what=list: the note titles, newest first (optionally in one folder). You never need the notes folder's path.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"find | read | list"},"query":{"type":"string","description":"find: what to look for, e.g. 'van repair'"},"note":{"type":"string","description":"read: the note's title"},"folder":{"type":"string","description":"list: only this folder"}},"required":["what"]}}},
+  {"type":"function","function":{"name":"remind_save","description":"Set a reminder that pops up on Philibert's desktop at that time, or change one. action=add: text = what to remind them of, when = the time IN THEIR OWN WORDS ('tomorrow at 3', 'in 20 minutes', 'Friday morning', 'December 12 at 7pm') - never work the date out yourself. action=done / snooze / move / delete: which = the reminder's words (or id), when = the new time for snooze or move.","parameters":{"type":"object","properties":{"action":{"type":"string","description":"add | done | snooze | move | delete"},"text":{"type":"string","description":"add: what to remind them of"},"when":{"type":"string","description":"the time in their words"},"which":{"type":"string","description":"done/snooze/move/delete: the reminder's words"},"id":{"type":"string","description":"or its id"}},"required":["action"]}}},
+  {"type":"function","function":{"name":"remind_info","description":"Their reminders. what=upcoming: the next two weeks (default). what=due: what is due now. what=all: every open reminder.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"upcoming | due | all"}}}}},
   {"type":"function","function":{"name":"notes_save","description":"Write in the user's notes (the user approves it). action=new: a new note with a short title. action=add: new lines at the end of an existing note (a list stays a list). It never replaces or deletes what is already in a note. Use this - not write_file - whenever they ask you to note, jot down, write down or remember something in their notes, or add to a list or note.","parameters":{"type":"object","properties":{"action":{"type":"string","description":"new | add"},"title":{"type":"string","description":"new: the note's title, e.g. 'Guitar strings'"},"note":{"type":"string","description":"add: the title of the note to add to"},"text":{"type":"string","description":"What to write"},"folder":{"type":"string","description":"new: optional folder"}},"required":["action","text"]}}},
   {"type":"function","function":{"name":"open_item","description":"Open something for the user: one of Philibert's apps (Band Manager, Notes, Yo Teach, TabCrafter, Yes Chef!, SpaceMap, Files, Control Panel ...) as a window on its desktop, a note (in Notes), a file or folder on this computer (Downloads, a PDF, a photo), or an installed program by its name (starting a program is approved by the user). Use it whenever they ask you to open, show, launch or start something. Say it is open only when this returns [OK].","parameters":{"type":"object","properties":{"what":{"type":"string","description":"The app, note, file or folder path, or program name, e.g. 'Band Manager', 'banana bread note', 'Downloads', 'VLC'"},"kind":{"type":"string","description":"Optional: app | note | file | folder | program, when the name could be more than one"}},"required":["what"]}}},
   {"type":"function","function":{"name":"teach_info","description":"Look up the teacher's records in the Yo Teach app: every class they teach (what=classes: days, times, room); today's classes with attendance, notes and class summaries; the students (by label, e.g. Student G, with their subject, level and documented supports); the lessons and worksheets already made; or one class meeting in full. Use it for any question about their classes, students, attendance, class notes or teaching documents. To make a new lesson or worksheet as Word + PDF files, tell them to use Yo Teach > Make.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"classes | today | students | docs | session"},"id":{"type":"integer","description":"With what=session: the class meeting's id"},"query":{"type":"string","description":"With what=students: words to filter by, e.g. a label or subject"}},"required":["what"]}}},
@@ -13415,7 +13406,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             "run commands, install or uninstall programs, change the volume or the computer's settings, delete "
             "files, post on the Group Board, send emails or messages, read the recipes inside Yes Chef! "
             "(open it and they can search there), change Philibert itself (its code, its program folder, how it "
-            "works - say so and don't go looking for its folder), or set an alarm that goes off at a time"
+            "works - say so and don't go looking for its folder), or ring a loud alarm on the phone (a reminder "
+            "with remind_save pops up on Philibert's desktop instead - offer that)"
             + ("" if "generate_image" not in portable_drop() else
                ", or make pictures (Image Generation isn't set up on this computer)") +
             ". When asked for one of these, say so plainly in a sentence or two and offer what you can do "
@@ -13890,6 +13882,9 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                     return "[NOTES] No notes folder is set up."
                 return "[NOTES] " + nd_notes.tool(name, a, str(_o.vault), lambda op, p: vault_event(op, p, "assistant"),
                                                   said=nd_notes.secret_tokens(_last_user))
+            if name in ("remind_save", "remind_info"):
+                import nd_reminders
+                return "[REMINDERS] " + nd_reminders.tool(name, a, _CONFIG_DIR)
             if name == "open_item":
                 import nd_open
                 return nd_open.tool(a, _open_ctx())
@@ -20459,6 +20454,22 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=_deep_check, daemon=True).start()
             self.send_json({"ok": True})
 
+        elif path == "/api/alerts":
+            # Reminders and alerts that pop up on their own (nd_reminders): the desktop and the chat page poll
+            # this. Same-site only: another site must not read or dismiss them.
+            _origin = self.headers.get("Origin")
+            if _origin and urllib.parse.urlparse(_origin).netloc != self.headers.get("Host"):
+                self.send_json({"ok": False, "msg": "refused: another site"}, 403)
+                return
+            import nd_reminders
+            try:
+                import nd_bands
+                _bdb = nd_bands.db_path(_CONFIG_DIR)
+            except Exception:
+                _bdb = None
+            self.send_json(nd_reminders.handle(body, _CONFIG_DIR, band_db=_bdb,
+                                               drive_root=_drive_root() if PORTABLE else None))
+
         elif path == "/api/asks":
             # Control Panel > Ask First. Same-site only, like /api/set_config: a page on another site
             # must not be able to stop Philibert asking.
@@ -20914,6 +20925,7 @@ def _images_from(url):
 # anyone holding the address could use them - and ask_user, which would park the chat waiting
 # for an answer the phone page cannot give.
 PHONE_TOOLS = {"memory_search", "notes_info", "teach_info", "band_info", "web_search", "web_fetch", "computer_info",
+               "remind_info",
                "list_dir", "read_file", "search_files", "find_definition", "find_references", "resolve_app"}
 _phone_pics = {}                 # picture job id -> {status, name, error}
 _phone_refused = set()           # phone chats that tried to change something (and were refused)
