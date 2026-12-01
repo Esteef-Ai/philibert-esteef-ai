@@ -8143,6 +8143,17 @@ def handler_model():
     gen.sort(key=_model_size_hint)
     return gen[0] if gen else (installed[0] if installed else "")
 
+def phil_phone_share():
+    """Philibert's phone address over Tailscale (Models > Share, Phone on), for Android Bully to hand to
+    EsteefAuto when it installs it - or "" while sharing or the phone is off."""
+    relay = _share.get("relay")
+    address = ""
+    if relay and relay.on and _config.get("phone_share"):
+        address = relay.address(_config.get("model_share_key", ""))
+        address = address + "/phone/" if address else ""
+    return {"address": address, "computer": socket.gethostname()}
+
+
 def tubeloader_assistant():
     """(llm, model name) for TubeLoader's "Philibert is assisting": the chat model, if one is really
     installed (not a picture-reading or embedding model) - else (None, "") and it says so."""
@@ -19254,7 +19265,7 @@ class Handler(BaseHTTPRequestHandler):
                 import nd_tubeloader
                 _o = obs()
                 self.send_json(nd_tubeloader.handle(body, _drive_root(), _CONFIG_DIR, *tubeloader_assistant(),
-                                                    vault=str(_o.vault) if _o else None))
+                                                    vault=str(_o.vault) if _o else None, phil=phil_phone_share))
                 return
             if path == "/api/spacemap":
                 import nd_spacemap

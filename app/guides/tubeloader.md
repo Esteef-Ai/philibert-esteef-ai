@@ -15,6 +15,14 @@ put the fix right after it. Write what is true; Philibert trusts this guide over
   is copied, and the copy is fixed.
 - Philibert never runs anything on its own. A fix is offered as a button; removing an app asks twice.
 
+## EsteefAuto (the car app)
+- After installing EsteefAuto on a phone, Android Bully sets Phil up in it: it sends Philibert's phone
+  address (Models > Share, with Share and Phone on) to the app over ADB. Nothing to copy by hand.
+- Share or Phone off: the app installs, and Android Bully says to turn them on and push again.
+- Phil reaches the computer over Tailscale: the phone needs the Tailscale app on and signed in to the
+  same account as the computer. "Phil can't reach your computer" in the car = Tailscale off on one side.
+- "didn't take Phil's settings": the address can be pasted in EsteefAuto instead (Customize > Phil).
+
 ## Android (Fire TV, Google TV, Android TV, NVIDIA SHIELD)
 How it works: ADB (Google's Android Debug Bridge) connects over Wi-Fi to the TV, usually on port 5555,
 sends the APK and installs it. The first time, the TV asks "Allow debugging from this computer?".

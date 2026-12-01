@@ -47,6 +47,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import struct
@@ -1216,9 +1217,17 @@ def health(root, dev, model_name=""):
 # ======================================================================================================
 # The push job: steps the person watches, Philibert's help when something fails
 # ======================================================================================================
+# Apps Android Bully sets up after installing them. EsteefAuto (Esteef.Ai's car app) gets Philibert's
+# phone address over Tailscale, so Phil works in the car without copying anything by hand. Only ADB can
+# send it: the app guards the receiver with a permission only the shell has.
+ESTEEFAUTO = "app.fauto.car"
+ESTEEFAUTO_PHIL = "app.fauto.car/net.prototux.aare.phil.PhilSetupReceiver"
+
+
 class Job:
-    def __init__(self, root, device, file, llm, journal=None, model_name="", work_dir=None):
+    def __init__(self, root, device, file, llm, journal=None, model_name="", work_dir=None, phil=None):
         self.id = uuid.uuid4().hex[:12]
+        self.phil = phil                       # () -> {"address", "computer"}: Philibert's phone share, for EsteefAuto
         self.root, self.dev, self.file, self.llm = root, device, file, llm
         self.journal, self.model_name, self.work_dir = journal, model_name, work_dir
         self.first_error = ""                  # what went wrong first, and the fixes that followed (the journal)
@@ -1473,10 +1482,38 @@ class Job:
             rc, out = self.adb(*args, "install", "-r", *flags, f["path"], timeout=900)
         if "Success" in out and "Failure" not in out:
             self.ev("ok", "Installed!", out)
+            self.app_setup()
             self.launch()
             return True
         self.ev("fail", "The install didn't go through.", out)
         return False
+
+    def app_setup(self):
+        """After installing: EsteefAuto gets Phil (Philibert's phone address over Tailscale). Never fails the push."""
+        if self.file.get("package") != ESTEEFAUTO:
+            return
+        try:
+            info = (self.phil() if self.phil else None) or {}
+        except Exception:
+            info = {}
+        address = str(info.get("address") or "")
+        if not address:
+            self.ev("info", "EsteefAuto is installed. To talk to Phil in the car: in Philibert open Models > Share, "
+                            "turn on Share and Phone, then push EsteefAuto again - Android Bully fills Phil in for you. "
+                            "The phone needs Tailscale too.")
+            return
+        computer = str(info.get("computer") or "")[:60]
+        self.ev("step", "Setting up Phil in EsteefAuto…")
+        cmd = (f"am broadcast -a net.esteef.auto.SET_PHIL -n {ESTEEFAUTO_PHIL} "
+               f"--es address {shlex.quote(address)} --es computer {shlex.quote(computer)}")
+        rc, out = self.sh(cmd, timeout=20)
+        if re.search(r"result=1\b", out or ""):
+            self.ev("ok", "Phil is set up in EsteefAuto - it talks to this computer over Tailscale. "
+                          "The phone needs the Tailscale app on and signed in to the same account.")
+        else:
+            # The address itself stays out of the log: it holds the share key.
+            self.ev("info", "EsteefAuto is installed, but it didn't take Phil's settings. Paste the phone address "
+                            "from Models > Share into EsteefAuto (Customize > Phil) instead.", (out or "").strip()[:300])
 
     def launch(self):
         pkg = self.file.get("package")
@@ -2039,7 +2076,7 @@ def qr_start(path):
 # ======================================================================================================
 # The page's ops
 # ======================================================================================================
-def handle(body, root, data_dir, llm=None, model_name="", vault=None):
+def handle(body, root, data_dir, llm=None, model_name="", vault=None, phil=None):
     op = str(body.get("op") or "")
     if op == "qr_start":
         return qr_start(body.get("path"))
@@ -2098,7 +2135,8 @@ def handle(body, root, data_dir, llm=None, model_name="", vault=None):
             return f
         if not dev.get("ip"):
             return {"ok": False, "msg": "Choose a TV first."}
-        j = Job(root, dev, f, llm, journal_path(vault, data_dir), model_name, Path(data_dir) / "tubeloader" / "outbox")
+        j = Job(root, dev, f, llm, journal_path(vault, data_dir), model_name, Path(data_dir) / "tubeloader" / "outbox",
+                phil=phil)
         with _lock:
             _jobs[j.id] = j
         threading.Thread(target=j.run, daemon=True).start()
