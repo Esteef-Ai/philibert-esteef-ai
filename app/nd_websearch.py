@@ -254,7 +254,95 @@ def general(query):
     return "[WEB] From Wikipedia and DuckDuckGo instant answers (not a full web search):\n" + "\n".join(out)
 
 
-def search(query, home=""):
+# ---- Tavily: the whole web, with the person's own key (Control Panel > You) -----------------------------------
+# A free Tavily key is 1,000 searches a month with no card (2026-11-30); a basic search costs 1. The key is the
+# person's own, typed in by them, kept in the drive's config and never shown back or logged.
+TAVILY_URL = "https://api.tavily.com/search"
+
+
+class TavilyError(Exception):
+    def __init__(self, msg, fatal=False):
+        super().__init__(msg)
+        self.fatal = fatal          # the key itself is the problem: say so, don't silently fall back forever
+
+
+def tavily(query, key, topic="general", timeout=15):
+    body = json.dumps({"query": query[:400], "search_depth": "basic", "max_results": 5, "include_answer": "basic",
+                       "topic": topic}).encode()
+    req = ur.Request(TAVILY_URL, data=body, method="POST",
+                     headers={**UA, "Content-Type": "application/json", "Authorization": "Bearer " + key})
+    try:
+        with ur.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8", "replace"))
+    except ur.HTTPError as e:
+        if e.code == 401:
+            raise TavilyError("the Tavily key isn't accepted any more - it can be linked again in Control Panel > You",
+                              fatal=True)
+        if e.code in (432, 433):
+            raise TavilyError("this month's Tavily searches are used up", fatal=True)
+        if e.code == 429:
+            raise TavilyError("Tavily is busy (too many searches just now)")
+        raise TavilyError(f"Tavily answered {e.code}")
+    out = []
+    if d.get("answer"):
+        out.append(f"Tavily's short answer (check it against the pages below): {d['answer'][:600]}")
+    for r in (d.get("results") or [])[:5]:
+        text = re.sub(r"\s+", " ", r.get("content") or "")[:400]
+        out.append(f"- {r.get('title', '')} ({r.get('url', '')}): {text}")
+    if not out:
+        return None
+    return "[WEB] Web search (Tavily):\n" + "\n".join(out)
+
+
+def link_check(key):
+    """(ok, message) for a key the person pasted into the Control Panel. One basic search (1 credit)."""
+    key = str(key or "").strip()
+    if not re.fullmatch(r"tvly-[A-Za-z0-9_-]{8,200}", key):
+        return False, "That doesn't look like a Tavily key - they start with tvly-."
+    try:
+        tavily("Philibert test search", key, timeout=12)
+    except TavilyError as e:
+        return False, "Tavily said no: " + str(e) + "."
+    except Exception as e:
+        return False, f"Couldn't reach Tavily ({str(e)[:80]}). Is the internet on?"
+    return True, "Linked. Phil can now search the whole web."
+
+
+# ---- no key: open the search in the person's own browser --------------------------------------------------------
+# Questions only a full search engine answers - shop hours, prices, tickets, reviews, "near me", how-to articles.
+# Wikipedia's page about Home Depot doesn't say when the local one closes, so for these the free route's text would
+# mislead. Without a Tavily key, Phil opens a search for them instead (open_search, given by the launcher).
+_ENGINE = re.compile(r"\b(open|close[sd]?|closing|opening|hours|price[sd]?|cost[s]?|how much|cheap(?:est)?|buy|"
+                     r"sale|deal[s]?|near me|nearby|near here|tickets?|tour dates?|concerts?|playing (?:in|at)|"
+                     r"events?|reviews?|best|recommend\w*|where (?:can|do|to)|how (?:do|to|can) i|how to|"
+                     r"phone number|address|menu|in stock|available)\b", re.I)
+SEARCH_PAGE = "https://duckduckgo.com/?q="
+
+
+def search_page(query):
+    return SEARCH_PAGE + up.quote_plus(str(query or "").strip()[:300])
+
+
+def needs_engine(query):
+    return bool(_ENGINE.search(str(query or "")))
+
+
+def _opened(query, open_search):
+    """Open the search for them (once per message, decided by the launcher). Text for the model."""
+    try:
+        did = bool(open_search and open_search(search_page(query)))
+    except Exception:
+        did = False
+    if did:
+        return (f"[SEARCH OPENED] This needs a full web search, which Philibert can't do from here, so a search "
+                f"for {query[:120]!r} is now open in their web browser. Tell them it's open there; don't guess the answer.")
+    return (f"[No results found] This needs a full web search, which Philibert can't do from here. Don't guess: tell "
+            f"them plainly, and that they can search {query[:120]!r} in their browser.")
+
+
+def search(query, home="", tavily_key="", open_search=None):
+    """tavily_key: the person's own (Control Panel > You), or "". open_search(url) -> bool opens a search in their
+    browser; the launcher gives it once per message, and never on the phone or in the quiz."""
     query = str(query or "").strip()
     if not query:
         return NOTHING
@@ -265,6 +353,19 @@ def search(query, home=""):
         routes.append(lambda: fx(query))
     if _VERSION.search(query):
         routes.append(lambda: version(query))
+    key_note = ""
+    if tavily_key:
+        def _tv():
+            nonlocal key_note
+            try:
+                return tavily(query, tavily_key, topic="news" if _NEWS.search(query) else "general")
+            except TavilyError as e:
+                if e.fatal:
+                    key_note = f" (Web search through Tavily didn't work: {e}.)"
+                raise
+        routes.append(_tv)
+    elif needs_engine(query) and not routes:
+        return _opened(query, open_search) + key_note
     if _NEWS.search(query):
         routes.append(lambda: news(query))
     routes.append(lambda: general(query))
@@ -276,7 +377,11 @@ def search(query, home=""):
             errors.append(str(e)[:80])
             continue
         if got:
-            return got
+            return got + key_note
     if errors and len(errors) == len(routes):
-        return f"[Search error: {errors[0]}] The internet may be down, or the search sources aren't answering."
-    return NOTHING
+        return f"[Search error: {errors[0]}] The internet may be down, or the search sources aren't answering." + key_note
+    if not tavily_key and open_search:
+        opened = _opened(query, open_search)
+        if opened.startswith("[SEARCH OPENED]"):
+            return opened
+    return NOTHING + key_note

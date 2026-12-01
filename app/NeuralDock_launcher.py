@@ -3246,14 +3246,17 @@ WEB_SEARCH_MAX = 3
 LOOK_MAX = 8
 
 
-def web_search(query, max_results=5):
+def web_search(query, max_results=5, open_search=None):
     """Look something up online - see nd_websearch (weather, rates, versions, news, Wikipedia).
 
     2026-11-30: this used to scrape html.duckduckgo.com, which now answers every program with a
     "select the ducks" challenge: 0 results for 12 everyday questions. We don't get round it."""
     try:
         import nd_websearch
-        return nd_websearch.search(query, home=str(_config.get("home_place") or ""))
+        # tavily_key: the person's own, linked in Control Panel > You (POST /api/websearch); never logged
+        return nd_websearch.search(query, home=str(_config.get("home_place") or ""),
+                                   tavily_key=str(_config.get("tavily_key") or "") if internet_on() else "",
+                                   open_search=open_search)
     except Exception as e:
         return f"[Search error: {e}]"
 
@@ -13861,7 +13864,19 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                         log(f"web_search refused - {WEB_SEARCH_MAX} already for this message", "warn")
                         return (f"[REFUSED] That makes {WEB_SEARCH_MAX + 1} web searches for this message - no more. "
                                 "Answer from what the searches found, or tell them plainly you couldn't find it.")
-                return "[WEB] " + web_search(a.get("query",""))
+                def _open_search(url):
+                    # no Tavily key: a question only a full search engine answers opens in THEIR browser - once
+                    # per message, never for the phone (its browser is not this computer's), never in the quiz
+                    if not PORTABLE or _readonly_run.get("search_opened") or getattr(_job_ctx, "tool_allow", None) is not None:
+                        return False
+                    _readonly_run["search_opened"] = True
+                    if os.environ.get("ND_OPEN_DRY"):
+                        log(f"(dry) would open a web search: {url[:120]}", "info")
+                        return True
+                    webbrowser.open(url)
+                    log(f"Opened a web search in the browser: {url[:120]}", "info")
+                    return True
+                return "[WEB] " + web_search(a.get("query",""), open_search=_open_search)
             if name == "update_plan":  return tool_update_plan(session_id, a.get("steps"))
             if name == "read_file":    return "[FILE] " + fs_read_file(a.get("path",""), a.get("offset",0), a.get("limit"))
             if name == "computer_info": return "[INFO] " + computer_info()
@@ -20453,6 +20468,35 @@ class Handler(BaseHTTPRequestHandler):
                 log("=== Deep check complete ===", "ok")
             threading.Thread(target=_deep_check, daemon=True).start()
             self.send_json({"ok": True})
+
+        elif path == "/api/websearch":
+            # Control Panel > You: link the person's own Tavily key so Phil can search the whole web
+            # (nd_websearch). Same-site only; linking only on the computer itself; the key never comes back.
+            _origin = self.headers.get("Origin")
+            if _origin and urllib.parse.urlparse(_origin).netloc != self.headers.get("Host"):
+                self.send_json({"ok": False, "msg": "refused: another site"}, 403)
+                return
+            import nd_websearch
+            _op = body.get("op") or "status"
+            if _op in ("link", "unlink") and not self.is_local():
+                self.send_json({"ok": False, "msg": "Web search is linked on the computer itself."}, 403)
+                return
+            if _op == "link":
+                _ok, _msg = nd_websearch.link_check(body.get("key"))
+                if _ok:
+                    _config["tavily_key"] = str(body.get("key")).strip()
+                    save_config()
+                    log("Web search: a Tavily key was linked", "info")
+                if not _ok:
+                    self.send_json({"ok": False, "msg": _msg})
+                    return
+            elif _op == "unlink":
+                _config.pop("tavily_key", None)
+                save_config()
+                log("Web search: the Tavily key was unlinked", "info")
+            _k = str(_config.get("tavily_key") or "")
+            self.send_json({"ok": True, "linked": bool(_k), "hint": ("tvly-..." + _k[-4:]) if _k else "",
+                            "online": internet_on()})
 
         elif path == "/api/alerts":
             # Reminders and alerts that pop up on their own (nd_reminders): the desktop and the chat page poll
