@@ -114,12 +114,18 @@ _BEEN_STRICT = re.compile(r"\b(?:has|have) (?:now |just )?been (?:successfully )
                           re.I)
 
 
+# "No setlist has been created yet", "none have been added": the opposite of a claim. It was taken for one, and a true answer was
+# sent back and replaced by "I haven't actually done that yet" (quiz 2026-12-22). Also an offer: "Would you like me to ...?"
+_DENIES = re.compile(r"[^.!?\n]*\b(?:no|none|not|never|nothing|neither|isn't|aren't|hasn't|haven't|hadn't|wasn't|weren't|didn't|don't|doesn't|couldn't|can't)\b"
+                     r"[^.!?\n]*\b(?:been|be|is|are)\b[^.!?\n]*[.!?]?|[^.!?\n]*\?", re.I)
+
+
 def claimed(text, apps=(), looked=False):
     """The words that claim something was done ("I've saved", "Yes Chef! is open"), or "" when none do.
     A bare "is open" counts only after one of Philibert's apps or a thing it keeps (a note, a gig, a file):
     "the shop is open until 9" is an answer, not a claim. looked=True: look-up tools ran, so the reply may be
     describing what is already there - only the stricter "I just did it" words count."""
-    s = str(text or "")
+    s = _DENIES.sub(" ", str(text or ""))
     for rx in ((_DID_STRICT, _BEEN_STRICT, _DONE) if looked else (_DID, _BEEN, _DONE)):
         m = rx.search(s)
         if m:
@@ -133,8 +139,10 @@ def claimed(text, apps=(), looked=False):
 def claim_nudge(words, looked=False):
     return (f'You wrote "{words[:80]}", but ' + ("you have only looked things up for this message" if looked else
                                                   "no tool has run for this message")
-            + ", so nothing was opened, saved or changed. If one of your tools can do it, call it now. If not, tell "
-            "them plainly that it wasn't done and what they can do instead.")
+            + ", so nothing was opened, saved or changed. "
+            + ("If they only asked a question, answer it from what you found and save nothing. If they asked you to do something, call the tool for it now, "
+               "or tell them plainly that it wasn't done." if looked else
+               "If one of your tools can do it, call it now. If not, tell them plainly that it wasn't done and what they can do instead."))
 
 
 NOT_DONE = ("I haven't actually done that yet - I said it was done, but nothing was saved or changed. Ask me "

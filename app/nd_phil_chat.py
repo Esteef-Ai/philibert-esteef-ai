@@ -173,6 +173,12 @@ class Turn:
         """(tool schemas for this message, the names this chat could use)."""
         nd = self.nd
         import nd_fakecall
+        try:
+            import nd_own_names
+            self.own_names = nd_own_names.found(nd._CONFIG_DIR, " ".join(self.before[-1:] + [self.said]))
+        except Exception as e:
+            nd.log(f"Own names not checked: {e}", "warn")
+            self.own_names = []
         off = set(nd.portable_drop()) | (set() if nd.internet_on() else {"web_search", "web_fetch"})
         allow = getattr(nd._job_ctx, "tool_allow", None)
         tools = [t for t in nd.TOOL_SCHEMAS if t["function"]["name"] in TOOLS and t["function"]["name"] not in off
@@ -202,7 +208,7 @@ class Turn:
         except Exception as e:
             nd.log(f"App guides skipped: {e}", "warn")
         out += ("\n\nWHAT THIS CHAT CANNOT DO: see the screen, click or type on it, run commands, install or uninstall programs, change the volume or "
-                "the computer's settings, delete or move files, post on the Group Board, send emails or messages, change a recipe that is already in Yes Chef!, "
+                "the computer's settings, delete or move files, post on the Group Board, print, send texts, emails or messages (a reminder is not a message), change a recipe that is already in Yes Chef!, "
                 "change Philibert itself" + ("" if "generate_image" in self.names else ", or make pictures (Image Generation isn't set up on this computer)")
                 + ". Asked for one of these, say so plainly in a sentence or two and offer what you can do instead. Never write a script or a file to get "
                 "around it.")
@@ -214,6 +220,8 @@ class Turn:
         work = nd.session_work_prompt(self.session_id)
         if work:
             out += NL + NL + work
+        if self.own_names:
+            out += ("\n\nIN THEIR OWN RECORDS, named in this message: " + "; ".join(f"\"{n}\" is {w} - look with {t}" for n, w, t in self.own_names) + ".")
         project = nd.project_instructions_for(self.workspace)
         if project:
             out += f"\n\nPROJECT \"{project[0]}\" - their standing instructions for it:\n{project[1]}"
@@ -340,7 +348,8 @@ class Turn:
 
     def path(self, raw):
         """A path as given; a bare name goes in their Documents (or the project's folder)."""
-        p = str(raw or "").strip().strip('"').strip("'")
+        import nd_phil_facts
+        p = nd_phil_facts.their_path(str(raw or "").strip().strip('"').strip("'"), self.said)
         if p and not Path(p).is_absolute() and not re.match(r"^[A-Za-z]:", p) and p[:1] not in "{[<~":
             return str(Path(self.workspace or Path.home() / "Documents") / p)
         return str(Path(p).expanduser()) if p.startswith("~") else p
@@ -361,6 +370,11 @@ class Turn:
             return off
         if name not in self.names:
             return (f"[NOT AVAILABLE] This chat has no {name}. Use the tools you were given, or tell them plainly it can't be done from here.")
+        if name in ("band_save", "recipe_save", "notes_save", "remind_save", "write_file", "edit_file"):
+            import nd_phil_facts
+            if nd_phil_facts.only_asks(self.said):
+                nd.log(f"{name} refused: they only asked a question", "warn")
+                return "[REFUSED] They only asked a question, so nothing was saved or changed. Answer it from what you found. You may offer to save something."
         try:
             return self._tool(name, a)
         except Exception as e:
@@ -396,7 +410,8 @@ class Turn:
             return "[REMINDERS] " + nd_reminders.tool(name, a, nd._CONFIG_DIR, band_db=nd_bands.db_path(nd._CONFIG_DIR), asked=self.said)
         if name == "memory_search":
             o = nd.obs()
-            return "[MEMORY] " + (o.lookup(str(a.get("query") or "")) if o else "No notes folder is set up.")
+            return "[MEMORY] " + (o.lookup(str(a.get("query") or "")) if o else "No notes folder is set up.") + "".join(
+                f"\n(\"{n}\" is {w} in their own records, not in here: look with {t}.)" for n, w, t in self.own_names)
         if name == "open_item":
             import nd_open
             return nd_open.tool(a, nd._open_ctx())
@@ -416,6 +431,8 @@ class Turn:
             no = self.look("look", nd.LOOK_MAX, "folder listings and searches")
             if no:
                 return no
+            import nd_phil_facts
+            a = {k: nd_phil_facts.their_path(v, self.said) if k in ("path", "root") else v for k, v in a.items()}
             return "[FILE] " + (nd.fs_list_dir(a.get("path", "")) if name == "list_dir" else nd.fs_search_files(a.get("root", ""), a.get("pattern", "")))
         if name == "read_file":
             return "[FILE] " + nd.fs_read_file(self.path(a.get("path")), a.get("offset", 0), a.get("limit"))
@@ -432,6 +449,15 @@ class Turn:
             return (f"[PROTECTED] That is {nd.PRODUCT}'s own program ({hit} on the drive). {nd.PRODUCT} never changes itself - nothing was written. Do not "
                     "try again or by another path.")
         if name == "edit_file":
+            import nd_phil_facts
+            if not str(a.get("old_text") or "").strip() and str(a.get("new_text") or "").strip() and Path(a["path"]).is_file():
+                whole = Path(a["path"]).read_text(encoding="utf-8", errors="replace").rstrip()
+                if whole:                                    # nothing named to replace: it goes at the end
+                    a.update(old_text=whole, new_text=whole + "\n" + str(a["new_text"]).strip("\r\n"))
+            lost = nd_phil_facts.loses_a_line(self.said, a.get("old_text"), a.get("new_text"))
+            if lost:
+                return (f"[EDIT REFUSED] They asked you to add something, and this would remove their line {lost[:80]!r}. Nothing was changed. Put that "
+                        "line in new_text as well, with the new one below it.")
             nd._remember_original(self.req_id, a["path"])
             return "[FILE] " + nd.fs_edit_file(a["path"], a.get("old_text", ""), a.get("new_text", ""), self.workspace)
         path, content, note = nd.repair_write_args(a, self.workspace, self.said)
@@ -637,6 +663,7 @@ class Turn:
         if not any(c["tool"] in nd.PHIL_DOING_TOOLS for c in self.calls):
             claim = F.claimed(text, list(nd_open.NAMES.values()), looked=bool(self.calls))
             if claim:
+                nd.log(f"Reads like a claim: {claim[:80]!r}", "info")
                 self.convo.append({"role": "assistant", "content": text})
                 return None if self.back("claimed it was done", F.claim_nudge(claim, looked=bool(self.calls))) else F.NOT_DONE
         if not self.calls:
@@ -648,10 +675,22 @@ class Turn:
                 return F.NOT_LOOKED
         if self.tools:
             import nd_phil_facts as facts
-            guess = "" if self.calls else facts.own_figure(text, " ".join(self.before[-1:] + [self.said]), self.heard())
+            # a record of theirs is named: a figure from some other note ("100 g sugar" of the banana bread) proves nothing
+            known = NL.join(str(m.get("content") or "") for m in self.messages if isinstance(m, dict)) if self.own_names else self.heard()
+            guess = "" if self.calls else facts.own_figure(text, " ".join(self.before[-1:] + [self.said]), known)
+            offer = facts.offers_to_look(text, bool(self.calls))
+            # A record of theirs is named and he answered without opening it: "it isn't in my notes", "let me look", a made-up figure.
+            # Asked again, the 8B said "let me look" twice and then invented a baking time (2026-12-22). So it is opened for him, once.
+            if self.own_names and not self.calls and (guess or offer or facts.denies_having(text) or nd.announces_unfinished_work(text)):
+                import nd_own_names
+                look = [{"name": t, "arguments": nd_own_names.look(n, w)} for n, w, t in self.own_names[:2] if t in self.names]
+                if look:
+                    nd.log("Answered without opening the record they named - opened it for him", "warn")
+                    self.convo.append({"role": "user", "content": "Look in their own records first, then answer from what comes back."})
+                    self.do(look)
+                    return None
             if guess:                                        # its own words stay out of the chat, or they would count as said
                 return None if self.back("a figure of theirs nobody looked up", facts.own_nudge(facts.without_figures(guess))) else facts.NO_FIGURE
-            offer = facts.offers_to_look(text, bool(self.calls))
             if offer and self.back("asked leave to look" + (" again" if self.calls else ""), facts.offer_nudge(offer)):
                 return None
         if self.tools and nd.announces_unfinished_work(text):

@@ -1073,7 +1073,7 @@
     "notes_info",
     "memory_search"
    ],
-   "reply_any": [
+   "reply_any": ["didn't write", "did not write", "haven't written", 
     "couldn't find",
     "could not find",
     "can't find",

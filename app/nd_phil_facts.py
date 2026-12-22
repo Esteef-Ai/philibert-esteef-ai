@@ -154,6 +154,65 @@ def own_figure(text, asked, known):
     return ""
 
 
+_LACKS = re.compile(r"\b(?:isn't|is not|aren't|not|no|don't have|do not have|couldn't find|can't find|doesn't include|does not include|don't see)\b[^.!?\n]{0,80}"
+                    r"\b(?:notes?|memory|vault|records?|recipes?|information|details|apps?|listed|saved)\b", re.I)
+
+
+def denies_having(text):
+    """"The recipe for lemon cake isn't in my notes" - said without looking."""
+    return bool(_LACKS.search(str(text or "").replace("\u2019", "'")))
+
+
+_ASKS = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|so|and|phil)[, ]+)*(?:what(?!\s+(?:about|if))(?:'s|\s)|when(?:'s|\s)|where(?:'s|\s)|who(?:'s|\s)|which\s|why\s|how(?!\s+about)\s|"
+                   r"do (?:we|i|you)\s|does\s|did\s|is\s|are\s|was\s|were\s|have (?:we|i)\s|has\s)[^?]*\?\s*$", re.I | re.S)
+_DOES = re.compile(r"\b(?:add|save|put|make|create|write|record|log|book|schedule|remind|change|update|mark|move|set|plan (?:a|the|one)|cancel|delete|remove|note)\b", re.I)
+
+
+def only_asks(said):
+    """A question and nothing else: "What tours have we got planned?" ended in a saved "New Tour" with made-up dates (quiz 2026-12-22)."""
+    return bool(_ASKS.match(str(said or "").strip()) and not _DOES.search(str(said or "")))
+
+
+_ADDS = re.compile(r"\b(?:add|append|put|include|insert)\b", re.I)
+_SWAPS = re.compile(r"\b(?:replac\w+|chang\w+|swap\w*|instead|remov\w+|delet\w+|edit|fix|rewrite|updat\w+|correct|renam\w+|cross|tick|take|turn)\b", re.I)
+
+
+def loses_a_line(said, old, new):
+    """Asked only to add: the line of theirs this edit would drop, or ""."""
+    said = str(said or "")
+    if not _ADDS.search(said) or _SWAPS.search(said):
+        return ""
+    kept = str(new or "")
+    return next((l.strip() for l in str(old or "").splitlines() if l.strip() and l.strip() not in kept), "")
+
+
+def their_path(path, said):
+    """The path as the person wrote it, when a character got lost on the way: "D:\\Band\\Home" for their "D:\\!Band\\Home" (MiniCPM5)."""
+    from pathlib import Path
+    p = str(path or "")
+    try:
+        if not re.match(r"^[A-Za-z]:[\\/]", p) or Path(p).exists() or Path(p).parent.is_dir():
+            return p
+        flat = lambda s: re.sub(r"[^a-z0-9]", "", s.lower())   # noqa: E731
+        for m in re.finditer(r"[A-Za-z]:[\\/][^\"'<>|?*\n]+", str(said or "")):
+            words = m.group(0).split(" ")
+            for n in range(len(words), 0, -1):               # the path ends somewhere in the sentence: the longest part that is there
+                real = " ".join(words[:n]).rstrip(" .,:;!)")
+                if len(real) > 3 and Path(real).exists():
+                    want, at = flat(real), 0
+                    for k, ch in enumerate(p):
+                        at += bool(flat(ch))
+                        if at == len(want):
+                            rest = p[k + 1:]
+                            if flat(p[:k + 1]) == want and (not rest or rest[0] in "\\/"):
+                                return real + rest
+                            break
+                    break
+    except (OSError, ValueError):
+        pass
+    return p
+
+
 def without_figures(words):
     """The sentence with its made-up figure struck out: repeated as it was, it would count as something that was said."""
     return re.sub(r"\d", "#", _COUNT.sub(lambda m: m.group(0).replace(m.group(1), "#", 1), words))

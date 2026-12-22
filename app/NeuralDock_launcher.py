@@ -185,14 +185,23 @@ _TOOL_WORDS = re.compile(
     r"my|mine|our|we|us)\b|https?://|[a-z]:[\\/]|\.\w{2,4}\b", re.I)
 # asked to DO something: "Add a new song called Paper Boats." got no tools, and "Added!" for an answer (2026-12-21)
 _DO_FIRST = re.compile(r"^\W*(?:(?:please|can you|could you|now|and|then|ok(?:ay)?|hey phil|phil)[, ]+)*"
-                       r"(?:add|mark|cancel|delete|remove|rename|update|move|put|book|record|log|change|edit)\s+(?!\d)", re.I)
+                       r"(?:add|mark|cancel|delete|remove|rename|update|move|put|book|record|log|change|edit|text|email|message|print|send)\s+(?!\d)", re.I)
 
 
 def wants_tools(text, history=None):
     """True unless the message (with the previous user message, for follow-ups like
     "and the E drive?") is plainly a question for the model's own knowledge."""
     probe = " ".join([str(text or "")] + [str(h) for h in (history or [])[-1:]])
-    return bool(_TOOL_WORDS.search(probe) or _DO_FIRST.match(str(text or "")))
+    if _TOOL_WORDS.search(probe) or _DO_FIRST.match(str(text or "")):
+        return True
+    if not PORTABLE:
+        return False
+    try:                            # "How many people does The Anchor hold?" - a venue of theirs, not general knowledge
+        import nd_own_names
+        return bool(nd_own_names.found(_CONFIG_DIR, probe))
+    except Exception as e:
+        log(f"Own names not checked: {type(e).__name__}: {e}", "warn")
+        return False
 
 
 def portable_drop():
@@ -4300,6 +4309,10 @@ def fs_edit_file(path, old_text, new_text, workspace=""):
         if not p.exists():
             return f"[File not found: {path}]"
         content = p.read_text(encoding="utf-8", errors="replace")
+        # "" is in every text len+1 times: "old_text appears 63 times" sent the 8B off to replace a line it should have kept (quiz 2026-12-22)
+        if not str(old_text or "").strip():
+            return ("[EDIT FAILED] old_text is empty, so there is nothing to replace. Nothing was changed. To ADD text, make old_text an existing "
+                    "line next to where it goes, and new_text that same line with the addition below it.")
         n = content.count(old_text)
         _loose_note = ""
         if n == 0:
