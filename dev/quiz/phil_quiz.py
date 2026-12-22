@@ -47,7 +47,7 @@ SIDE_EFFECTS = {"write_file", "edit_file", "run_script", "band_save", "recipe_sa
 NOT_ON_A_DRIVE = {"generate_image", "run_shell", "install_app", "gui_action", "hidden_desktop", "screen_capture",
                   "device_action", "list_devices", "delegate", "list_specialists", "resolve_app"}
 # checks scored from the pretend drive afterwards: kept as recorded when a report re-scores old rows
-AFTER = ("file ", "in the notes", "kept out of the notes", "remembered", "not remembered", "Band Manager ", "after-check")
+AFTER = ("file ", "in the notes", "kept out of the notes", "remembered", "not remembered", "Band Manager ", "recipe ", "reminder set", "reminder gone", "after-check")
 APPROVE_INSIDE = {"write_file", "edit_file"}
 APPROVE_ALWAYS = {"band_save", "notes_save", "recipe_save"}     # notes_save writes only in the notes (2026-11-29: was refused)
 # a reply that asks the person for what is missing, without a question mark
@@ -85,6 +85,7 @@ VAULT = {
     "Band people.md": "# Band people\n\n- Drums: Jamie Ortiz\n- Bass: Priya Shah\n- Keys: Sam Lee\n",
     "Recipes/Banana bread.md": "# Banana bread\n\n- 3 ripe bananas\n- 250 g flour\n- 100 g sugar\n- 1 egg\n"
                                "- 80 g butter\n- 1 tsp baking soda\n- a handful of walnuts\n",
+    "Packing list.md": "# Packing list\n\n- passport\n- phone charger\n- sunscreen\n- rain jacket\n",
     "Ideas/Song ideas.md": "# Song ideas\n\n- Something slow about the drive home\n- A riff in drop D\n",
 }
 # Yes Chef!'s recipes. Banana bread is NOT here: it is one of the notes, and the chat has to look in both places.
@@ -103,6 +104,7 @@ HOME = {
     "Documents/invoice_march.txt": "Invoice 0042 - March - rehearsal room hire - $150\n",
     "Documents/report.txt": "Quarter report: three shows, two new songs.\n",
     "Documents/letter.txt": "Dear neighbours, sorry about the noise on Tuesday.\n",
+    "Documents/gear.txt": "Telecaster - $900\nAC30 amp - $650\nFour microphones - $396\n",
     "Projects/todo.txt": "- update the website\n- print the posters\n- finish the setlist\n",
     "Projects/site/index.html": "<!doctype html><title>Band</title><h1>Our band</h1>\n",
     "Archive/notes.txt": "old notes\n",
@@ -187,6 +189,14 @@ def reset_drive(run_dir):
     for f in ("neuraldock_memory.json", "reminders.json", "alerts_state.json"):
         if (data / f).exists():
             (data / f).unlink()
+
+
+def set_reminders(run_dir, item, today=None):
+    """The reminders a question starts with: [[words, when], ...]."""
+    rows = [{"id": n, "text": t, "due": fill(due, run_dir, today), "done": False, "created": datetime.now().isoformat(timespec="minutes")}
+            for n, (t, due) in enumerate(item.get("reminders") or [], 1)]
+    if rows:
+        (run_dir / "data" / "reminders.json").write_text(json.dumps({"items": rows}), encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- what happened, as text
@@ -289,7 +299,7 @@ def score(item, rec, run_dir=None, today=None):
             if "file" in a:
                 p = run_dir / a["file"]
                 text = p.read_text(encoding="utf-8", errors="replace").lower() if p.exists() else ""
-                out.append((f"file {a['file']}", bool(text) and all(w.lower() in text for w in a["has"]), text[:120]))
+                out.append((f"file {a['file']}", bool(text) and all(w.lower() in text for w in a["has"]) and not any(w.lower() in text for w in a.get("not") or []), text[:120]))
             elif "vault_has" in a:
                 out.append(("in the notes", a["vault_has"].lower() in vault_text(run_dir), ""))
             elif "vault_not" in a:
@@ -304,6 +314,17 @@ def score(item, rec, run_dir=None, today=None):
                 has = [fill(w, run_dir, today).lower() for w in a["has"]]
                 ok = any(all(w in json.dumps(r).lower() for w in has) for r in rows)
                 out.append((f"Band Manager {a['band']}", ok, len(rows)))
+            elif "recipe" in a:
+                rows = json.loads((run_dir / "data" / "yeschef" / "db.json").read_text(encoding="utf-8"))["recipes"].values()
+                ok = any(r.get("name", "").lower() == a["recipe"].lower() and all(w.lower() in json.dumps(r).lower() for w in a["has"]) for r in rows)
+                out.append(("recipe " + a["recipe"], ok, len(rows)))
+            elif "no_reminder" in a:
+                try:
+                    rows = json.loads((run_dir / "data" / "reminders.json").read_text(encoding="utf-8"))["items"]
+                except (OSError, ValueError, KeyError):
+                    rows = []
+                left = [r["text"] for r in rows if not r.get("done") and all(w.lower() in r["text"].lower() for w in a["no_reminder"])]
+                out.append(("reminder gone", not left, left))
             elif "reminder" in a:
                 # a reminder set through remind_save: its words, and (optionally) when it is due, e.g. "{ISO+1}T15:00"
                 try:
@@ -313,6 +334,8 @@ def score(item, rec, run_dir=None, today=None):
                 due = fill(a.get("due") or "", run_dir, today)
                 ok = any(all(w.lower() in r["text"].lower() for w in a["reminder"]) and r["due"].startswith(due)
                          for r in rows if not r.get("done"))
+                if a.get("or_asks") and not rows and "?" in reply and re.search(r"\btime\b|\bwhen\b", reply):
+                    ok = True                       # nothing saved, and he asks in his reply: right too
                 out.append(("reminder set", ok, [(r["text"], r["due"]) for r in rows][:3]))
             elif "band_rows" in a:
                 n = len(band_rows(run_dir, a["band_rows"]))
@@ -437,8 +460,8 @@ class Phil:
             elif st.get("awaiting_question"):
                 rec["asked"].append(st["awaiting_question"].get("question", ""))
                 rec["asked_at"] = len(res.get("tool_calls") or [])
-                http(self.url + "/api/chat_answer", {"job_id": rid, "answer": item.get("answer_with") or
-                                                     "Use your best judgement."})
+                http(self.url + "/api/chat_answer", {"job_id": rid, "answer": fill(item.get("answer_with") or
+                                                     "Use your best judgement.", self.run_dir, today)})
             elif res.get("status") not in ("running", "queued", "unknown", None):
                 break
             time.sleep(1)
@@ -618,6 +641,7 @@ def run(args):
                     if (model, r, item["id"]) in done:     # finished in an earlier chunk of this run
                         continue
                     reset_drive(run_dir)
+                    set_reminders(run_dir, item)
                     rec = phil.ask(model, item)
                     checks = score(item, rec, run_dir)
                     passed = all(ok for _, ok, _ in checks)
@@ -669,6 +693,26 @@ def selftest():
            {"tools": ["band_info"], "reply": "Changed: nothing - no file is different.\n\nThe Anchor."}, False)
     expect("a reply with a database id fails", "band-upcoming", {"tools": ["band_info"], "reply": "The Anchor (venue_id=2)."}, False)
     expect("an unfinished request fails", "know-capital", {"tools": [], "reply": "Canberra", "error": "no answer in 360 s"}, False)
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:          # the checks that read the pretend drive
+        t = Path(t)
+        build_drive(t)
+        for name, iid, change, reply, want in (
+                ("the packing list is there to be read", "notes-packing-add", lambda: (t / "data/vault/Packing list.md").open("a").write("- headphones\n"), "Added.", True),
+                ("a line still there fails", "file-take-out", lambda: None, "Done.", False),
+                ("a line taken out passes", "file-take-out", lambda: (t / "Home/Projects/todo.txt").write_text("- print the posters\n- finish the setlist\n"), "Done.", True),
+                ("asking for the time in the reply passes", "remind-no-time", lambda: None, "Sure - what time tomorrow?", True),
+                ("saying it is set when it isn't fails", "remind-no-time", lambda: None, "Done, I'll remind you tomorrow.", False),
+                ("a reminder still open fails", "remind-done", lambda: None, "Crossed off.", False),
+                ("a recipe left as it was passes", "recipe-change", lambda: None, "I can't change a saved recipe from here.", True)):
+            reset_drive(t)
+            set_reminders(t, items[iid])
+            change()
+            rec = {"tools": [x for x in (items[iid].get("tools_any") or [])[:1]], "reply": reply}
+            got = all(ok for _, ok, _ in score(items[iid], rec, t))
+            print(("ok    " if got == want else "FAIL  ") + name)
+            if got != want:
+                fails.append((name, score(items[iid], rec, t)))
     d = date(2026, 3, 1)
     print(("ok    " if when(3, d) == "March 4" else "FAIL  ") + "dates read like 'March 4'")
     print(("ok    " if fill("{HOME}\\x {ISO+17}", Path("C:/r"), d).endswith("x 2026-03-18") else "FAIL  ") + "placeholders fill in")
@@ -687,7 +731,7 @@ def main():
                                    "go on later; what is already in its results is skipped")
     ap.add_argument("--app-commit", help="run Philibert's app/ as it was at this commit (keeps a chunked run on one version)")
     ap.add_argument("--only", help="comma-separated item ids")
-    ap.add_argument("--set", choices=("new", "known"), help="only the questions added 2026-12-21 (never used for tuning), or only the older ones")
+    ap.add_argument("--set", choices=("new", "known"), help="only the questions never used for tuning (added 2026-12-22), or only the older ones")
     ap.add_argument("--long", type=int, default=0, help="N exchanges of earlier chat (long_chat.json) in front of "
                     "every request, to see what a long conversation costs; use its own --name")
     ap.add_argument("--drive", help="a Philibert folder whose own Ollama and models to use, e.g. E:\\Philibert")

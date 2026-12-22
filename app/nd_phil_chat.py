@@ -170,7 +170,8 @@ class Turn:
         import nd_fakecall
         try:
             import nd_own_names
-            self.own_names = nd_own_names.found(nd._CONFIG_DIR, " ".join(self.before[-1:] + [self.said]))
+            self.own_names = nd_own_names.found(nd._CONFIG_DIR, " ".join(self.before[-1:] + [self.said]),
+                                                vault=getattr(nd.obs(), "vault", None))
         except Exception as e:
             nd.log(f"Own names not checked: {e}", "warn")
             self.own_names = []
@@ -217,6 +218,9 @@ class Turn:
             out += NL + NL + work
         if self.own_names:
             out += ("\n\nIN THEIR OWN RECORDS, named in this message: " + "; ".join(f"\"{n}\" is {w} - look with {t}" for n, w, t in self.own_names) + ".")
+        import nd_phil_facts
+        if nd_phil_facts.asks_to_print(self.said):
+            out += nd_phil_facts.PRINT_NOTE
         project = nd.project_instructions_for(self.workspace)
         if project:
             out += f"\n\nPROJECT \"{project[0]}\" - their standing instructions for it:\n{project[1]}"
@@ -405,7 +409,12 @@ class Turn:
         if name in ("remind_save", "remind_info"):
             import nd_bands
             import nd_reminders
-            return "[REMINDERS] " + nd_reminders.tool(name, a, nd._CONFIG_DIR, band_db=nd_bands.db_path(nd._CONFIG_DIR), asked=self.said)
+            settled = any(r["tool"] == "ask_user" for r in self.results)
+            if (name == "remind_save" and str(a.get("action") or "add").lower() == "add" and not settled and nd_reminders.has_time(a.get("when"))
+                    and not nd_reminders.time_was_said(NL.join(self.before[-1:] + [self.said]))):
+                nd.log(f"remind_save: a time nobody gave ({a.get('when')}) - asking for it", "warn")
+                return "[REMINDERS] " + nd_reminders.NO_TIME.format(day="no time")
+            return "[REMINDERS] " + nd_reminders.tool(name, a, nd._CONFIG_DIR, band_db=nd_bands.db_path(nd._CONFIG_DIR), asked=self.said, settled=settled)
         if name == "memory_search":
             o = nd.obs()
             return "[MEMORY] " + (o.lookup(str(a.get("query") or "")) if o else "No notes folder is set up.") + "".join(
@@ -708,6 +717,8 @@ class Turn:
             self.tools = []                                  # nothing to look up after all: then in its own words, without the tools
             if self.back("still only said what it would do", "There is nothing to look up for this. Answer them now, from what you know, in plain words."):
                 return None
+        if nd_phil_facts.asks_to_print(self.said) and not nd_phil_facts.says_no_print(text):
+            text = nd_phil_facts.CANT_PRINT + NL + NL + text
         wrong = nd.claims_refused_work(text, self.denied, nothing_succeeded=not self.did()) if self.denied else []
         if wrong:
             text = text.rstrip() + nd.refused_work_note(wrong)

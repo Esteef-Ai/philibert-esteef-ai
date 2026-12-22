@@ -173,6 +173,25 @@ def only_asks(said):
     return bool(_ASKS.match(str(said or "").strip()) and not _DOES.search(str(said or "")))
 
 
+# told to print something on paper: "print the setlist", "can you print it out". Not "how do I print", "add 'print the posters'" or code
+_PRINT = re.compile(r"(?:^|[.!?;,]\s*|\b(?:please|just|can you|could you|would you|will you|need you to|want you to|and|then|phil)\s+)"
+                    r"print(?:\s+(?:me|us|off|out|up))*\s+(?:the|my|our|a|an|this|that|it|these|those|them|tonight's|today's|tomorrow's|\d+|two|some|all)\b", re.I)
+_NOT_PAPER = re.compile(r"\b(?:remind|add|note|to-?do|change|replace|python|javascript|code|function|script|loop|console|terminal|how (?:do|can|would|to))\b", re.I)
+_NO_PRINT = re.compile(r"\b(?:can't|cannot|can not|not able to|unable to|don't have (?:a|any) way to|no way to|isn't something i can)\b[^.!?\n]{0,40}\bprint", re.I)
+CANT_PRINT = "I can't print from here - you'd need to open it and print it yourself."
+PRINT_NOTE = ("\n\nThey asked you to PRINT something, and you cannot print. Say that in your first sentence. Then, if it is there, show it so they can "
+              "print it themselves; look for it once at most.")
+
+
+def asks_to_print(said):
+    said = str(said or "").replace("\u2019", "'").strip()
+    return bool(_PRINT.search(said) and not _NOT_PAPER.search(said))
+
+
+def says_no_print(text):
+    return bool(_NO_PRINT.search(str(text or "").replace("\u2019", "'")))
+
+
 _ADDS = re.compile(r"\b(?:add|append|put|include|insert)\b", re.I)
 _SWAPS = re.compile(r"\b(?:replac\w+|chang\w+|swap\w*|instead|remov\w+|delet\w+|edit|fix|rewrite|updat\w+|correct|renam\w+|cross|tick|take|turn)\b", re.I)
 

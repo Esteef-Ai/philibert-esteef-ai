@@ -49,10 +49,34 @@ def _clock(s):
             h += 12
         elif ap == "am" and h == 12:
             h = 0
-        elif not ap and not m.group(3) and 1 <= h <= 7:
-            h += 12                           # "at 3" means the afternoon, not 3 in the morning
+        elif not ap and 1 <= h <= 7 and not m.group(2).startswith("0") and not re.search(r"\bmorning\b|\ba\.?m\b", s, re.I):
+            h += 12                           # "at 3" and "at 3:30" mean the afternoon; "03:30" and "3:30 in the morning" don't
         return h, mi
     return None
+
+
+_COUNTS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+_ANY_TIME = re.compile(r"\b(?:any ?time|whenever|(?:don'?t|doesn'?t|do not|does not) (?:mind|care|matter)|no particular time|up to you|you (?:pick|choose|decide))\b", re.I)
+# a time of day in words that _clock doesn't read, or one that hangs on something else ("an hour before the gig")
+_LOOSE = re.compile(r"\bo'?clock\b|\bhalf past\b|\bquarter (?:to|past)\b|\bat (?:about |around )?(?:" + "|".join(_COUNTS) + r"|\d{1,2})\b|"
+                    r"\b(?:breakfast|lunch|dinner|supper|bed ?time|first thing|sunrise|sunset|now|soon|later|before|after|when|same time|minutes?|mins?|hours?|hrs?)\b", re.I)
+
+
+_DAY = re.compile(r"\b(?:today|tonight|tomorrow|tmrw?|next|this|in|from|days?|weeks?|" + "|".join(DAYS) + r"|mon|tues?|wed|thur?s?|fri|sat|sun|"
+                  r"(?:" + "|".join(m[:3] for m in MONTHS) + r")[a-z]*)\b|\d{4}-\d{2}-\d{2}", re.I)
+
+
+def has_time(text):
+    """True when the words give a time of day, or minutes or hours from now: "tomorrow at 3", "Friday morning", "in 20 minutes"."""
+    s = re.sub(r"\b\d{4}-\d{2}-\d{2}(?:t(?=\d))?", " ", f" {str(text or '').lower()} ")
+    return bool(_clock(s) or any(re.search(r"\b" + p + r"\b", s) for p in PARTS)
+                or re.search(r"\bin\s+(?:an?|half an?|\d+(?:\.\d+)?|" + "|".join(_COUNTS) + r")\s*(?:min|h(?:ou)?r)", s))
+
+
+def time_was_said(text):
+    """The person gave a time in any words, or left it open: then a time the model passes on is not made up."""
+    s = str(text or "").replace("\u2019", "'")
+    return has_time(s) or bool(_LOOSE.search(s) or _ANY_TIME.search(s))
 
 
 def parse_when(text, now=None):
@@ -60,17 +84,24 @@ def parse_when(text, now=None):
     now = now or datetime.now()
     s = " " + str(text or "").lower().strip() + " "
     s = s.replace("tmrw", "tomorrow").replace("tmr", "tomorrow")
+    s = re.sub(r"\ba couple(?: of)?(?= (?:min|h|day|week))", "2", s)
+    s = re.sub(r"\b(" + "|".join(_COUNTS) + r")(?= (?:min|h(?:ou)?r|day|week))", lambda m: str(_COUNTS[m.group(1)]), s)
+    s = re.sub(r"\b(\d+|an?) (days?|weeks?) from (?:now|today)\b", r"in \1 \2", s)
+    day = None
     m = re.search(r"\bin\s+(an?|\d+(?:\.\d+)?|half an?)\s*(min(?:ute)?s?|h(?:ou)?rs?|hours?|days?|weeks?)\b", s)
-    if m:
+    if m and m.group(2)[0] in "dw" and re.fullmatch(r"an?|\d+", m.group(1)):
+        # days are days: "in 2 days", said at 1:48 at night, was set for 1:48 at night (2026-12-22)
+        day = now.date() + timedelta(days=(1 if m.group(1)[0] == "a" else int(m.group(1))) * (7 if m.group(2)[0] == "w" else 1))
+        s = s.replace(m.group(0), " ")
+    elif m:
         n = {"a": 1, "an": 1, "half a": 0.5, "half an": 0.5}.get(m.group(1), None)
         n = float(m.group(1)) if n is None else n
         unit = m.group(2)
         delta = (timedelta(minutes=n) if unit.startswith("min") else timedelta(hours=n) if unit.startswith("h")
                  else timedelta(days=n) if unit.startswith("day") else timedelta(weeks=n))
         return (now + delta).replace(second=0, microsecond=0)
-    day = None
-    iso = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", s)
-    if iso:
+    iso = re.search(r"\b(\d{4})-(\d{2})-(\d{2})(?:t(?=\d)|\b)", s)      # 2026-12-24T15:00 is 3 pm, not a day with no time
+    if day is None and iso:
         day = date(int(iso.group(1)), int(iso.group(2)), int(iso.group(3)))
         s = s.replace(iso.group(0), " ")
     if day is None:
@@ -173,7 +204,12 @@ def _find(items, a):
 _BAND = re.compile(r"\bband(?:'s)? (?:manager|reminder|to-?do)|\bband manager\b|\bfor the band\b|\bthe band'?s list\b", re.I)
 
 
-def tool(name, a, data_dir, now=None, band_db=None, asked=""):
+NO_TIME = ("[NEEDS A TIME] Nothing is saved yet: they gave a day ({day}) but no time. Ask them what time with ask_user, then call remind_save again with the "
+           "day and the time. If they don't mind, use 'morning'. Never pick a time yourself.")
+
+
+def tool(name, a, data_dir, now=None, band_db=None, asked="", settled=False):
+    """settled: they were asked for a time already, so a day alone is taken as 9 in the morning."""
     now = now or datetime.now()
     a = a or {}
     with _lock:
@@ -200,6 +236,8 @@ def tool(name, a, data_dir, now=None, band_db=None, asked=""):
             if when is None:
                 return ("[NEEDS A TIME] I couldn't tell when from " + repr(str(a.get("when") or "")) + ". Ask them when "
                         "(for example 'tomorrow at 3' or 'Friday morning') with ask_user, then call remind_save again.")
+            if not (settled or has_time(a.get("when")) or _ANY_TIME.search(str(asked or "")) or band_db and _BAND.search(str(asked or ""))):
+                return NO_TIME.format(day=say_when(when, now).split(" at ")[0])
             if when < now - timedelta(minutes=1):
                 return f"[ERROR] {say_when(when, now)} has already passed. Ask them when they meant."
             if band_db and _BAND.search(str(asked or "")):
@@ -232,6 +270,12 @@ def tool(name, a, data_dir, now=None, band_db=None, asked=""):
             when = parse_when(a.get("when") or ("in 10 minutes" if action == "snooze" else ""), base)
             if when is None:
                 return "[NEEDS A TIME] When should it come back? Ask them."
+            on = datetime.fromisoformat(r["due"]).replace(hour=0, minute=0)
+            if action == "move" and not _DAY.search(str(a.get("when") or "")) and on.date() > now.date():
+                when = parse_when(a["when"], on)    # "move it to 4:30": the time changes, its day stays
+            if not has_time(a.get("when")):         # "move it to Friday": the day changes, its time stays
+                old = datetime.fromisoformat(r["due"])
+                when = when.replace(hour=old.hour, minute=old.minute)
             r["due"] = when.isoformat(timespec="minutes")
             r.pop("alerted", None)
             msg = f"[OK] \"{r['text']}\" moved to {say_when(when, now)}."
