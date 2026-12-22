@@ -978,3 +978,111 @@ def structure(body, chat):
     steps = [{"text": str(s.get("text") or s.get("step") or "") if isinstance(s, dict) else str(s)} for s in data["steps"]]
     return {"ok": True, "recipe": {"name": str(data.get("name") or ""), "ingredients": [str(i) for i in data["ingredients"]],
                                    "steps": steps, "notes": str(data.get("notes") or "")}}
+
+
+# ============================== the chat's recipe_info ==============================
+def _amount(g):
+    return f"{g:,.0f} g" if g >= 10 else f"{g:.1f}".rstrip("0").rstrip(".") + " g"
+
+
+def _mins(s):
+    a, b = s.get("minutes"), s.get("maxMinutes")
+    if not a:
+        return ""
+    show = lambda m: f"{m / 60:g} h" if m >= 120 else f"{m:g} min"   # noqa: E731
+    return f" ({show(a)}{' to ' + show(b) if b and b != a else ''})"
+
+
+def recipe_text(r, times=1.0):
+    """One recipe as plain text, every amount multiplied by times."""
+    out = [r.get("name") or "Untitled"]
+    if r.get("yieldNote"):
+        out.append(f"Makes: {r['yieldNote']}" + (f" (the amounts below are x{times:g})" if times != 1 else ""))
+    elif times != 1:
+        out.append(f"The amounts below are x{times:g}.")
+    if r.get("hypothesis"):
+        out.append(f"A test version: {r['hypothesis']}")
+    out.append("Ingredients:")
+    for i in r.get("ingredients") or []:
+        try:
+            g = float(i.get("grams") or 0) * times
+        except (TypeError, ValueError):
+            g = 0
+        extra = ", ".join(x for x in (str(i.get("note") or ""), "optional" if i.get("optional") else "") if x)
+        out.append(f"- {i.get('name')}: " + (_amount(g) if g else "no amount given") + (f" ({extra})" if extra else ""))
+    out.append("Steps:")
+    for n, s in enumerate(r.get("steps") or [], 1):
+        out.append(f"{n}. {s.get('title') or ''}{_mins(s)}" + (f": {s['detail']}" if s.get("detail") else "")
+                   + (f" Ready when: {s['check']}" if s.get("check") else ""))
+    if r.get("notes"):
+        out.append(f"Notes: {r['notes']}")
+    return "\n".join(out)
+
+
+_FILLER = {"recipe", "recipes", "my", "the", "a", "for", "of", "in", "yes", "chef", "make", "how", "do", "i", "to", "our", "with", "and"}
+
+
+def _words(t):
+    return [w for w in re.findall(r"[^\W_]+", str(t or "").lower()) if w not in _FILLER]
+
+
+def find_recipes(db, query):
+    """The recipes a person's words point at, best first: every word in the name, then in the name, tags and ingredients."""
+    want = _words(query)
+    if not want:
+        return []
+    hits = []
+    for r in db.get("recipes", {}).values():
+        name = " ".join(_words(r.get("name")))
+        rest = " ".join([name] + [str(t).lower() for t in r.get("tags") or []] + [str(i.get("name")).lower() for i in r.get("ingredients") or []])
+        stem = lambda w: w[:-1] if len(w) > 3 and w.endswith("s") else w   # noqa: E731
+        if all(stem(w) in name for w in want):
+            hits.append((0, len(name), r))
+        elif all(stem(w) in rest for w in want):
+            hits.append((1, len(name), r))
+    return [r for _, _, r in sorted(hits, key=lambda h: h[:2])]
+
+
+def tool(name, args, data_dir, notes=None):
+    """recipe_info: what=list, or what=read with query (a recipe's name or an ingredient) and times. Only looks.
+    notes(words): searches the person's notes, where many keep a recipe - asked when Yes Chef! has none that matches."""
+    out = _look(args, data_dir)
+    query = " ".join(_words(args.get("query") or args.get("name") or args.get("recipe")))
+    if notes and query and out.startswith("No recipe"):
+        try:
+            found = str(notes(query) or "")
+        except Exception:
+            found = ""
+        if found:
+            out += "\n\nTheir notes were searched too (a recipe there is theirs as well; times does not scale it):\n" + found
+    return out
+
+
+def _look(args, data_dir):
+    p = Path(data_dir) / "yeschef" / "db.json"
+    try:
+        db = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {"recipes": {}}
+    except (OSError, ValueError):
+        return "[ERROR] The recipe file could not be read. Opening Yes Chef! may put it right."
+    recipes = [r for r in (db.get("recipes") or {}).values() if isinstance(r, dict)]
+    query = str(args.get("query") or args.get("name") or args.get("recipe") or "").strip()
+    listing = "\n".join(f"- {r.get('name')}" + (f" (makes {r['yieldNote']})" if r.get("yieldNote") else "")
+                        for r in sorted(recipes, key=lambda r: str(r.get("name")).lower())[:60])
+    if not recipes:
+        return "No recipes are kept in Yes Chef! yet. They may have one in their notes: notes_info what=find."
+    if not query or not _words(query):
+        return f"{len(recipes)} recipe(s) in Yes Chef!:\n{listing}"
+    hits = find_recipes({"recipes": {str(n): r for n, r in enumerate(recipes)}}, query)
+    if not hits:
+        return (f"No recipe in Yes Chef! matches \"{query[:80]}\". It may be in their notes (notes_info what=find). "
+                f"The recipes in Yes Chef! are:\n{listing}")
+    try:
+        times = float(str(args.get("times") or 1).lower().strip("x "))
+    except ValueError:
+        times = 1.0
+    if not 0 < times <= 100:
+        times = 1.0
+    if str(args.get("what") or "").lower() in ("list", "find") and len(hits) > 1:
+        return f"{len(hits)} recipes match:\n" + "\n".join(f"- {r.get('name')}" for r in hits[:20])
+    more = [r.get("name") for r in hits[1:6]]
+    return recipe_text(hits[0], times) + (f"\n\nAlso matching: {', '.join(map(str, more))}" if more else "")

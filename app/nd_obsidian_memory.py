@@ -206,9 +206,14 @@ class ObsidianMemory:
         self.budget = int(config.get("obsidian_budget_chars", DEFAULT_BUDGET))
         self.mem_folder_name = config.get("obsidian_memory_folder", "AI Memory")
 
-        root = config.get("obsidian_root") or r"D:\Obsidian"
-        self.root = Path(root)
-        self.vault = self._resolve_vault(config.get("obsidian_vault"))
+        # A run with its own data folder (Philibert, the quiz, a test) never falls back to the real vault: on 2026-12-21 a
+        # trial with no vault set wrote a pretend note into it.
+        own = not config.get("obsidian_root") and os.environ.get("ND_DATA_DIR")
+        self.root = Path(own or config.get("obsidian_root") or r"D:\Obsidian")
+        if own:
+            self.vault = self.root / "vault" if (self.root / "vault").is_dir() else None
+        else:
+            self.vault = self._resolve_vault(config.get("obsidian_vault"))
         self.mem_dir = (self.vault / self.mem_folder_name) if self.vault else None
 
         # JSON file ND used before. Kept as a fallback and as a migration source.

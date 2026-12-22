@@ -96,7 +96,8 @@ _DID = re.compile(r"\b(?:I've|I have|I've just|I just|I)\s+(?:now\s+|also\s+|suc
                   r"updated|changed|set up|put)\b", re.I)
 _BEEN = re.compile(r"\b(?:has|have) (?:now )?been (?:successfully )?(?:opened|saved|added|created|written|deleted|"
                    r"removed|moved|renamed|installed|posted|sent|scheduled|booked|updated|changed)\b", re.I)
-_DONE = re.compile(r"^\s*(?:Done|All done|All set)\b[\s!.,:-]", re.I)
+_DONE = re.compile(r"^\s*(?:(?:Done|All done|All set)\b[\s!.,:-]"
+                   r"|(?:Added|Saved|Created|Deleted|Removed|Moved|Renamed|Updated|Cancelled|Canceled|Marked|Booked)\s+(?!in\b|on\b|by\b|at\b))", re.I)
 _THING = (r"(?:note|notes|file|folder|list|gig|reminder|venue|contact|song|setlist|bill|app|program|"
           r"recipe|document|report|calendar)")
 _IS = r"(?:is|are) (?:now )?(?:open|saved|added|installed|posted|deleted|on your desktop)\b"

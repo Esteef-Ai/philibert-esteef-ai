@@ -179,17 +179,20 @@ _TOOL_WORDS = re.compile(
     # the people and records the user's apps keep (2026-11-29: "Who's the sound engineer at the Blue
     # Room?" and "What classes do I teach?" were answered without tools, from nothing)
     r"sound (guy|engineer|tech)|engineer|promoter|booker|drummer|bassist|guitarist|singer|keyboardist|"
-    r"class(es)?|students?|teach\w*|lessons?|worksheets?|attendance|recipes?|"
+    r"class(es)?|students?|teach\w*|lessons?|worksheets?|attendance|recipes?|ingredients?|"
     r"search|look up|google|news|today|tonight|tomorrow|yesterday|latest|current|price|weather|"
     r"website|link|url|online|internet|picture|image|draw|photo|poster|cover art|logo|generate|"
-    r"my|mine|our)\b|https?://|[a-z]:[\\/]|\.\w{2,4}\b", re.I)
+    r"my|mine|our|we|us)\b|https?://|[a-z]:[\\/]|\.\w{2,4}\b", re.I)
+# asked to DO something: "Add a new song called Paper Boats." got no tools, and "Added!" for an answer (2026-12-21)
+_DO_FIRST = re.compile(r"^\W*(?:(?:please|can you|could you|now|and|then|ok(?:ay)?|hey phil|phil)[, ]+)*"
+                       r"(?:add|mark|cancel|delete|remove|rename|update|move|put|book|record|log|change|edit)\s+(?!\d)", re.I)
 
 
 def wants_tools(text, history=None):
     """True unless the message (with the previous user message, for follow-ups like
     "and the E drive?") is plainly a question for the model's own knowledge."""
     probe = " ".join([str(text or "")] + [str(h) for h in (history or [])[-1:]])
-    return bool(_TOOL_WORDS.search(probe))
+    return bool(_TOOL_WORDS.search(probe) or _DO_FIRST.match(str(text or "")))
 
 
 def portable_drop():
@@ -290,6 +293,7 @@ def philibert_prompt():
     out = ("\n\nYOU ARE PHILIBERT by Esteef.Ai, a private, general-purpose assistant: questions and answers, writing, notes, files and folders, pictures and simple coding. The Band Manager app keeps "
            "gigs, tours, merch and bills for people who play in a band - use it when they ask about those. The Yo Teach app keeps a teacher's students, classes, attendance, class notes "
            "and the lessons and worksheets made there - use teach_info when they ask about those. "
+           "Their recipes are kept in Yes Chef! - recipe_info reads them. "
            "The user's notes and memory are searchable: when they ask you to check your memory or notes, or the "
            "notes shown to you do not clearly answer a question about them, call memory_search - never guess. "
            "The Notes app holds their notes: notes_info finds and reads them, and when they ask you to note, jot down or "
@@ -7458,7 +7462,7 @@ def _written_paths(rows):
 
 TOOL_TIERS = {
     "list_dir":"green", "read_file":"green", "search_files":"green", "computer_info":"green",
-    "band_info":"green", "band_save":"yellow", "teach_info":"green", "memory_search":"green",
+    "band_info":"green", "band_save":"yellow", "teach_info":"green", "recipe_info":"green", "memory_search":"green",
     "notes_info":"green", "notes_save":"yellow",
     # a reminder only pops up later, and can be changed or deleted: no approval card (nd_reminders)
     "remind_save":"green", "remind_info":"green",
@@ -10200,6 +10204,7 @@ TOOL_SCHEMAS = [
   {"type":"function","function":{"name":"notes_save","description":"Write in the user's notes (the user approves it). action=new: a new note with a short title. action=add: new lines at the end of an existing note (a list stays a list). It never replaces or deletes what is already in a note. Use this - not write_file - whenever they ask you to note, jot down, write down or remember something in their notes, or add to a list or note.","parameters":{"type":"object","properties":{"action":{"type":"string","description":"new | add"},"title":{"type":"string","description":"new: the note's title, e.g. 'Guitar strings'"},"note":{"type":"string","description":"add: the title of the note to add to"},"text":{"type":"string","description":"What to write"},"folder":{"type":"string","description":"new: optional folder"}},"required":["action","text"]}}},
   {"type":"function","function":{"name":"open_item","description":"Open something for the user: one of Philibert's apps (Band Manager, Notes, Yo Teach, TabCrafter, Yes Chef!, SpaceMap, Files, Control Panel ...) as a window on its desktop, a note (in Notes), a file or folder on this computer (Downloads, a PDF, a photo), or an installed program by its name (starting a program is approved by the user). Use it whenever they ask you to open, show, launch or start something. Say it is open only when this returns [OK].","parameters":{"type":"object","properties":{"what":{"type":"string","description":"The app, note, file or folder path, or program name, e.g. 'Band Manager', 'banana bread note', 'Downloads', 'VLC'"},"kind":{"type":"string","description":"Optional: app | note | file | folder | program, when the name could be more than one"}},"required":["what"]}}},
   {"type":"function","function":{"name":"teach_info","description":"Look up the teacher's records in the Yo Teach app: every class they teach (what=classes: days, times, room); today's classes with attendance, notes and class summaries; the students (by label, e.g. Student G, with their subject, level and documented supports); the lessons and worksheets already made; or one class meeting in full. Use it for any question about their classes, students, attendance, class notes or teaching documents. To make a new lesson or worksheet as Word + PDF files, tell them to use Yo Teach > Make.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"classes | today | students | docs | session"},"id":{"type":"integer","description":"With what=session: the class meeting's id"},"query":{"type":"string","description":"With what=students: words to filter by, e.g. a label or subject"}},"required":["what"]}}},
+  {"type":"function","function":{"name":"recipe_info","description":"Read the recipes the user keeps in Yes Chef!: one recipe with its amounts, steps and times (what=read, query = its name, part of it, or an ingredient; times scales every amount), or the names of all of them (what=list). Use it for any question about their own recipes. It only looks: recipes are changed in Yes Chef!.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"read | list"},"query":{"type":"string","description":"With what=read: the recipe's name, part of it, or an ingredient"},"times":{"type":"number","description":"Optional: multiply every amount, e.g. 2 to double it, 0.5 to halve it"}},"required":["what"]}}},
   {"type":"function","function":{"name":"publish_app","description":"Put an app or page you built onto the user's desktop (Philibert's Full edition) as an icon they can open. Give the folder that holds it (with index.html) or a single .html file, and a short name. Publishing again with the same name updates it.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path of the app's folder, or of one .html file"},"name":{"type":"string","description":"The icon's name, e.g. 'Setlist Timer'"},"entry":{"type":"string","description":"Optional: the page to open, if not index.html"},"icon":{"type":"string","description":"Optional: an image file inside the folder to use as the icon"}},"required":["path","name"]}}},
   {"type":"function","function":{"name":"computer_info","description":"Facts about THIS computer: every drive's total size, used and free space and format (C:, D:, USB drives), memory, processor, graphics card and OS. Use it for any question about disk space, drive size, RAM or hardware - never a shell command.","parameters":{"type":"object","properties":{}}}},
   {"type":"function","function":{"name":"design_review","description":"LOOK at an HTML file you have written: renders it in a real headless browser at desktop and mobile sizes, runs automated checks, and returns a critique of how it actually looks. ALWAYS call this after writing or editing any HTML/CSS page, before telling the user it is done. It is the only way you can see your own output - without it you are working blind. Fast (a few seconds) and read-only.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path to the .html file to render and review"},"brief":{"type":"string","description":"Optional: the design brief or intent to judge it against, e.g. the palette, mood and audience you were aiming for"}},"required":["path"]}}},
@@ -12897,9 +12902,23 @@ def phil_answer_from(model, convo, tool_results, why):
     return ans or "I got stuck looking that up and stopped myself. Could you ask me again a little differently?"
 
 
+class _Names:
+    """This file's names, for a module that must not import it (it runs as __main__)."""
+    def __getattr__(self, name):
+        try:
+            return globals()[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+
 def process_ai_response_with_tools(model, messages, workspace=None, allow_all=False, pending_permissions=None, req_id=None, should_cancel=None, agent_mode=False, session_id=None, allow_split=True, only_file=None):
     """Run Ollama chat with tool calling support. Returns dict with final_response, tool_calls, needs_permission."""
     import time as _time
+    if PORTABLE:        # Phil's chat has its own loop; building programs and the phone's hands stay here (nd_phil_chat)
+        import nd_phil_chat
+        _said = [str(m.get("content") or "") for m in messages or [] if isinstance(m, dict) and m.get("role") == "user"]
+        if nd_phil_chat.takes(_Names(), _said[-1] if _said else "", _said[:-1], agent_mode, session_id, only_file, allow_split):
+            return nd_phil_chat.run(_Names(), model, messages, workspace, allow_all, pending_permissions, req_id, should_cancel, session_id)
 
     def _set_status(stage, detail, pct=50):
         if req_id:
@@ -13429,8 +13448,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
         system_content += (
             "\n\nWHAT PHILIBERT'S CHAT CANNOT DO, whatever any list above says: see the screen, click or type on it, "
             "run commands, install or uninstall programs, change the volume or the computer's settings, delete "
-            "files, post on the Group Board, send emails or messages, read the recipes inside Yes Chef! "
-            "(open it and they can search there), change Philibert itself (its code, its program folder, how it "
+            "files, post on the Group Board, send emails or messages, change or add recipes in Yes Chef! "
+            "(recipe_info only reads them), change Philibert itself (its code, its program folder, how it "
             "works - say so and don't go looking for its folder), or ring a loud alarm on the phone (a reminder "
             "with remind_save pops up on Philibert's desktop instead - offer that)"
             + ("" if "generate_image" not in portable_drop() else
@@ -13936,6 +13955,11 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             if name == "teach_info":
                 import nd_yoteach
                 return "[YO TEACH] " + nd_yoteach.tool(name, a, _CONFIG_DIR / "yoteach.db")
+            if name == "recipe_info":
+                import nd_notes
+                import nd_yeschef
+                o = obs()
+                return "[YES CHEF] " + nd_yeschef.tool(name, a, _CONFIG_DIR, notes=lambda q: nd_notes.tool("notes_info", {"what": "find", "query": q}, str(o.vault)) if o and getattr(o, "vault", None) else "")
             if name == "publish_app":
                 import nd_retro_desktop
                 r = nd_retro_desktop.publish(APPS_DIR, a.get("path", ""), a.get("name", ""),
@@ -21034,7 +21058,7 @@ def _images_from(url):
 # browser (it browses as the person, signed in), which act on the computer and its accounts -
 # anyone holding the address could use them - and ask_user, which would park the chat waiting
 # for an answer the phone page cannot give.
-PHONE_TOOLS = {"memory_search", "notes_info", "teach_info", "band_info", "web_search", "web_fetch", "computer_info",
+PHONE_TOOLS = {"memory_search", "notes_info", "teach_info", "recipe_info", "band_info", "web_search", "web_fetch", "computer_info",
                "remind_info",
                "list_dir", "read_file", "search_files", "find_definition", "find_references", "resolve_app"}
 _phone_pics = {}                 # picture job id -> {status, name, error}

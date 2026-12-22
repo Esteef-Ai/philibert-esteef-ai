@@ -87,6 +87,18 @@ VAULT = {
                                "- 80 g butter\n- 1 tsp baking soda\n- a handful of walnuts\n",
     "Ideas/Song ideas.md": "# Song ideas\n\n- Something slow about the drive home\n- A riff in drop D\n",
 }
+# Yes Chef!'s recipes. Banana bread is NOT here: it is one of the notes, and the chat has to look in both places.
+RECIPES = [
+    {"id": "q1", "name": "Weeknight Sourdough", "yieldNote": "1 loaf", "tags": ["bread"], "notes": "",
+     "ingredients": [{"name": "Bread flour", "grams": 480, "flour": True}, {"name": "Water", "grams": 340}, {"name": "Starter", "grams": 95}, {"name": "Salt", "grams": 10}],
+     "steps": [{"title": "Mix", "detail": "Everything but the salt."}, {"title": "Bulk rise", "minutes": 300}, {"title": "Bake", "detail": "Covered, then open.", "minutes": 42}]},
+    {"id": "q2", "name": "Smoky Bean Chilli", "yieldNote": "serves 4", "tags": ["dinner"], "notes": "",
+     "ingredients": [{"name": "Tinned tomatoes", "grams": 400}, {"name": "Kidney beans", "grams": 480}, {"name": "Onion", "grams": 150}, {"name": "Smoked paprika", "grams": 6}],
+     "steps": [{"title": "Fry the onion", "minutes": 8}, {"title": "Simmer", "minutes": 35}]},
+    {"id": "q3", "name": "Aunt Rosa's Lemon Cake", "yieldNote": "10 slices", "tags": ["cake"], "notes": "",
+     "ingredients": [{"name": "Plain flour", "grams": 225, "flour": True}, {"name": "Sugar", "grams": 210}, {"name": "Butter", "grams": 200}, {"name": "Lemon juice", "grams": 60}],
+     "steps": [{"title": "Cream the butter and sugar", "minutes": 5}, {"title": "Bake", "detail": "At 170 C.", "minutes": 45, "check": "a skewer comes out clean"}]},
+]
 HOME = {
     "Documents/invoice_march.txt": "Invoice 0042 - March - rehearsal room hire - $150\n",
     "Documents/report.txt": "Quarter report: three shows, two new songs.\n",
@@ -141,8 +153,11 @@ def build_drive(run_dir, today=None):
                                          "days": "Mon,Wed", "start_time": "09:00", "end_time": "09:50"})
     finally:
         con.close()
+    (data / "yeschef").mkdir(parents=True, exist_ok=True)
+    (data / "yeschef" / "db.json").write_text(json.dumps({"rev": 1, "recipes": {r["id"]: r for r in RECIPES}, "batches": {}, "settings": {}}), encoding="utf-8")
     seed = run_dir / "seed"
     shutil.copytree(data / "vault", seed / "vault")
+    shutil.copytree(data / "yeschef", seed / "yeschef")
     for f in ("band.db", "yoteach.db"):
         shutil.copy2(data / f, seed / f)
     shutil.copytree(run_dir / "Home", seed / "Home")
@@ -166,6 +181,7 @@ def reset_drive(run_dir):
     seed, data = run_dir / "seed", run_dir / "data"
     _mirror(seed / "vault", data / "vault")
     _mirror(seed / "Home", run_dir / "Home")
+    _mirror(seed / "yeschef", data / "yeschef")
     for f in ("band.db", "yoteach.db"):
         shutil.copy2(seed / f, data / f)
     for f in ("neuraldock_memory.json", "reminders.json", "alerts_state.json"):
@@ -350,6 +366,7 @@ def long_history(n):
 
 class Phil:
     long = 0
+    loop = ""            # --loop
 
     def __init__(self, run_dir, ollama_url, ollama_exe=None, python=None):
         self.run_dir, self.ollama_url = run_dir, ollama_url
@@ -357,6 +374,8 @@ class Phil:
         self.url = f"http://127.0.0.1:{self.port}"
         env = dict(os.environ, ND_OPEN_DRY="1", ND_PORTABLE="1", ND_DATA_DIR=str(run_dir / "data"), PHILIBERT_ROOT=str(run_dir),
                    ND_PORT=str(self.port), ND_OLLAMA_URL=ollama_url, PYTHONIOENCODING="utf-8", HF_HUB_OFFLINE="1")
+        if self.loop:
+            env["ND_PHIL_LOOP"] = self.loop
         if ollama_exe:
             env["ND_OLLAMA_EXE"] = str(ollama_exe)
         self.log = open(run_dir / "phil.log", "a", encoding="utf-8")
@@ -474,8 +493,8 @@ def report(run_dir):
     rows = [rescore(r, items[r["id"]]) if r["id"] in items else r for r in rows]
     lines = [f"# Philibert behaviour quiz - {run_dir.name}", "",
              "One row per model. A request passes when every one of its checks passes.", "",
-             "| Model | Passed | " + " | ".join(sorted({i['cat'] for i in items.values()})) + " | Median seconds |",
-             "|---|---|" + "---|" * len({i['cat'] for i in items.values()}) + "---|"]
+             "| Model | Passed | Known questions | New questions | " + " | ".join(sorted({i['cat'] for i in items.values()})) + " | Median seconds |",
+             "|---|---|---|---|" + "---|" * len({i['cat'] for i in items.values()}) + "---|"]
     cats = sorted({i["cat"] for i in items.values()})
     for model in dict.fromkeys(r["model"] for r in rows):
         mine = [r for r in rows if r["model"] == model]
@@ -484,7 +503,11 @@ def report(run_dir):
             cr = [r for r in mine if items.get(r["id"], {}).get("cat") == c]
             per.append(f"{sum(r['passed'] for r in cr)}/{len(cr)}" if cr else "-")
         secs = sorted(r["seconds"] for r in mine) or [0]
-        lines.append(f"| {model} | {sum(r['passed'] for r in mine)}/{len(mine)} | " + " | ".join(per)
+        split = []
+        for new in (False, True):                # the new ones were never used for tuning: they say how Phil does on what he has not met
+            some = [r for r in mine if (items.get(r["id"], {}).get("set") == "new") == new]
+            split.append(f"{sum(r['passed'] for r in some)}/{len(some)}" if some else "-")
+        lines.append(f"| {model} | {sum(r['passed'] for r in mine)}/{len(mine)} | " + " | ".join(split + per)
                      + f" | {secs[len(secs) // 2]} |")
     lines += ["", "## Requests that failed", ""]
     for r in rows:
@@ -517,6 +540,9 @@ def run(args):
     if args.only:
         want = set(args.only.split(","))
         items = [i for i in items if i["id"] in want]
+    if args.set:
+        items = [i for i in items if (i.get("set") == "new") == (args.set == "new")]
+    Phil.loop = args.loop or ""
     if not args.long:
         items = [i for i in items if not i.get("long_only")]       # recall items need the earlier chat
     run_dir = RUNS / (args.name or datetime.now().strftime("%Y-%m-%d_%H%M"))
@@ -665,6 +691,8 @@ def main():
                                    "go on later; what is already in its results is skipped")
     ap.add_argument("--app-commit", help="run Philibert's app/ as it was at this commit (keeps a chunked run on one version)")
     ap.add_argument("--only", help="comma-separated item ids")
+    ap.add_argument("--set", choices=("new", "known"), help="only the questions added 2026-12-21 (never used for tuning), or only the older ones")
+    ap.add_argument("--loop", choices=("own", "shared"), help="which chat loop answers: Phil's own (nd_phil_chat.py) or the one shared with NeuralDock")
     ap.add_argument("--long", type=int, default=0, help="N exchanges of earlier chat (long_chat.json) in front of "
                     "every request, to see what a long conversation costs; use its own --name")
     ap.add_argument("--drive", help="a Philibert folder whose own Ollama and models to use, e.g. E:\\Philibert")
