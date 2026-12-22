@@ -186,6 +186,36 @@ def loses_a_line(said, old, new):
     return next((l.strip() for l in str(old or "").splitlines() if l.strip() and l.strip() not in kept), "")
 
 
+def is_a_file(args, said):
+    """A note asked for where they named a file or a folder of the computer: "shopping.txt in C:\\Users\\Alex" became a note in a
+    folder called "C", and was reported as the file (8B, 2026-12-22)."""
+    said = str(said or "")
+    if re.search(r"\bnotes?\b", said, re.I):
+        return False
+    where = f"{args.get('folder') or ''} {args.get('title') or ''} {args.get('note') or ''}"
+    return bool(re.search(r"\b[A-Za-z]:[\\/]", where) or re.search(r"\.(?:txt|csv|docx?|rtf|html?|json)\b", where, re.I) and re.search(r"\bfile\b|[A-Za-z]:[\\/]", said, re.I))
+
+
+def next_year(name, args, said, today=None):
+    """"Add a gig on February 20", said in December, was saved for the February that has gone (8B, quiz 2026-12-22). -> (args, what moved)"""
+    from datetime import date
+    today, f = today or date.today(), (args or {}).get("fields")
+    if (name != "band_save" or not isinstance(f, dict) or args.get("id") or str(args.get("table")) not in ("gigs", "tours", "reminders", "bills")
+            or re.search(r"\b(?:19|20)\d\d\b|\b(?:last|ago|yesterday|played|was|were|did|had)\b", str(said or ""), re.I)):
+        return args, ""
+    new, moved = dict(f), []
+    for k in ("date", "starts", "ends", "due"):
+        m = re.match(r"^(\d{4})-(\d\d)-(\d\d)$", str(f.get(k) or ""))
+        if m and str(f[k]) < today.isoformat():
+            for y in (today.year, today.year + 1):
+                d = f"{y}-{m.group(2)}-{m.group(3)}"
+                if d >= today.isoformat():
+                    new[k] = d
+                    moved.append(f"{k} {f[k]} is past, taken as {d}")
+                    break
+    return (dict(args, fields=new), "; ".join(moved)) if moved else (args, "")
+
+
 def their_path(path, said):
     """The path as the person wrote it, when a character got lost on the way: "D:\\Band\\Home" for their "D:\\!Band\\Home" (MiniCPM5)."""
     from pathlib import Path

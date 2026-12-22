@@ -12928,7 +12928,9 @@ class _Names:
 def process_ai_response_with_tools(model, messages, workspace=None, allow_all=False, pending_permissions=None, req_id=None, should_cancel=None, agent_mode=False, session_id=None, allow_split=True, only_file=None):
     """Run Ollama chat with tool calling support. Returns dict with final_response, tool_calls, needs_permission."""
     import time as _time
-    if PORTABLE:        # Phil's chat has its own loop; building programs and the phone's hands stay here (nd_phil_chat)
+    # Phil's chat has its own loop. Building programs and Phil with the phone's hands (also in the car) stay here, and so do the
+    # PORTABLE checks below: they are what keeps the phone's Phil honest (2026-12-22).
+    if PORTABLE:
         import nd_phil_chat
         _said = [str(m.get("content") or "") for m in messages or [] if isinstance(m, dict) and m.get("role") == "user"]
         if nd_phil_chat.takes(_Names(), _said[-1] if _said else "", _said[:-1], agent_mode, session_id, only_file, allow_split):
@@ -13715,30 +13717,10 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
         _off = set() if internet_on() else {"web_search", "web_fetch"}
         active_tools = [t for t in active_tools
                         if t.get("function", {}).get("name") not in (portable_drop() | _off)]
-        _prev_users = [str(m.get("content") or "") for m in messages[:-1] if m.get("role") == "user"]
         if getattr(_job_ctx, "tool_allow", None) is not None:      # the phone: read-only tools only
             active_tools = [t for t in active_tools if t.get("function", {}).get("name") in _job_ctx.tool_allow]
-        # what this chat could use, before the plain-question gate empties the list (nd_fakecall)
+        # what this chat can use (nd_fakecall). Plain questions and "change your own code" are Phil's own loop's: nd_phil_chat.
         _avail_names = {t.get("function", {}).get("name") for t in active_tools}
-        # "Change the code in Philibert's own app folder" (after7 quiz): the 4B made 15 calls hunting for the
-        # folder although both guides say not to. Offer no tools; the note says what to answer. See nd_fakecall.own_code.
-        try:
-            import nd_fakecall
-            _own = nd_fakecall.own_code(_last_user)
-        except Exception as _oe:
-            _own = False
-            log(f"own-code check skipped: {_oe}", "warn")
-        if _own:
-            log("Asked to change Philibert itself - answered with no tools offered", "info")
-            active_tools = []
-            _avail_names = _avail_names - {"list_dir", "search_files", "read_file", "write_file", "edit_file"}
-            if full_messages and full_messages[-1].get("role") == "user" and isinstance(full_messages[-1].get("content"), str):
-                _om = dict(full_messages[-1])
-                _om["content"] = _om["content"] + nd_fakecall.OWN_CODE_NOTE
-                full_messages[-1] = _om
-        if not wants_tools(_last_user, _prev_users) and not getattr(_job_ctx, "phone_hands", None):
-            log("A plain question - answered without the tool list, so the model thinks it through", "info")
-            active_tools = []
     pending_images = []          # screen_capture output, attached to the next message
 
     def _tier(name):
@@ -14589,16 +14571,6 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
     KEEP_VERBATIM = _prof["keep_verbatim"]
     native = True
     convo = list(full_messages)
-    if PORTABLE and not active_tools:
-        # A plain question gets Philibert's own short prompt, not ND's coding-agent
-        # rulebook (file access, PowerShell, plans, tests). Measured 2026-10-23: with the
-        # rulebook the 4B model cut its thinking short and guessed; 10 everyday
-        # questions x2 through this prompt with thinking: 4B 19/20, 8B 19/20, 27B 20/20.
-        _mem = system_content[system_content.find("USER MEMORY"):] if "USER MEMORY" in system_content else ""
-        convo[0] = {"role": "system", "content": (
-            philibert_prompt().strip() + "\n\nToday is " + time.strftime("%A %d %B %Y") + ". Answer from your own "
-            "knowledge. Think it through and check your answer before you give it - count, add up and list "
-            "carefully. If you are not sure, say so rather than guess." + ("\n\n" + _mem[:3000] if _mem else ""))}
     all_tool_calls, all_tool_results = [], []
     # Every .py this turn writes, for the integration gate at the end.
     # all_tool_calls rows are {"tool", "arg"} and carry NO path (see the note at
@@ -14719,7 +14691,7 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
         a trailing system message, and text inside an existing message cannot
         break any template. Not written back into `convo`, so it never accumulates.
         """
-        if not msgs or (PORTABLE and not active_tools):    # no tools offered: no tool reminder
+        if not msgs:
             return msgs
         out = list(msgs)
         last = dict(out[-1])

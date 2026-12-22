@@ -36,14 +36,9 @@ _CODE = re.compile(r"\b(?:build|code|program|write|create|make|fix|debug|refacto
 _CODE_FILE = re.compile(r"\.(?:py|js|ts|jsx|tsx|html?|css|bat|ps1|sh|cs|cpp|java|go|rs)\b", re.I)
 
 
-def wanted(nd):
-    v = str(os.environ.get("ND_PHIL_LOOP") or nd._config.get("phil_loop") or "own").lower()
-    return v != "shared"
-
-
 def takes(nd, text, before=(), agent_mode=False, session_id=None, only_file=None, allow_split=True):
     """True when this message is Phil's chat. before: the person's earlier messages, oldest first."""
-    if agent_mode or only_file or not allow_split or getattr(nd._job_ctx, "phone_hands", None) or not wanted(nd):
+    if agent_mode or only_file or not allow_split or getattr(nd._job_ctx, "phone_hands", None):
         return False
     if session_id and nd.recall_ctx(session_id, "await_model"):
         return False
@@ -372,6 +367,9 @@ class Turn:
             return (f"[NOT AVAILABLE] This chat has no {name}. Use the tools you were given, or tell them plainly it can't be done from here.")
         if name in ("band_save", "recipe_save", "notes_save", "remind_save", "write_file", "edit_file"):
             import nd_phil_facts
+            if name == "notes_save" and nd_phil_facts.is_a_file(a, self.said) and "write_file" in self.names:
+                return ("[REFUSED] They asked for a file on the computer, not a note, so nothing was saved. Use write_file with the full path "
+                        "(edit_file for a file that is already there).")
             if nd_phil_facts.only_asks(self.said):
                 nd.log(f"{name} refused: they only asked a question", "warn")
                 return "[REFUSED] They only asked a question, so nothing was saved or changed. Answer it from what you found. You may offer to save something."
@@ -516,9 +514,15 @@ class Turn:
         import nd_outside
         import nd_phil_facts
         for c in calls:                                      # before the approval card, so it shows what will really be saved
+            if c["name"] in WRITES and isinstance(c["arguments"], dict):
+                a, _ = nd.unpack_kv_args(c["arguments"])     # the file first: the card is short, and which file is what matters
+                c["arguments"] = {"path": self.path(a.get("path")), **{k: v for k, v in a.items() if k != "path"}}
             if c["name"] in ("band_save", "recipe_save"):
                 a, _ = nd.unpack_kv_args(c["arguments"])
                 c["arguments"], c["left_out"] = nd_phil_facts.unsaid(c["name"], a, self.heard())
+                c["arguments"], moved = nd_phil_facts.next_year(c["name"], c["arguments"], self.said)
+                if moved:
+                    nd.log(f"band_save: {moved}", "warn")
                 if c["left_out"]:
                     nd.log(f"{c['name']}: left out what nobody said: {', '.join(c['left_out'])}", "warn")
         due = [] if self.stop else self.needs(calls)
@@ -660,7 +664,10 @@ class Turn:
         if lacks:
             nd.log(f"Reply claims it can use {lacks}, which this chat doesn't have - said so instead", "warn")
             return F.cant(lacks)
-        if not any(c["tool"] in nd.PHIL_DOING_TOOLS for c in self.calls):
+        import nd_phil_facts
+        # "Done: Blue Room (played). Coming up: ..." after looking, to a question: a list, not a claim (quiz 2026-12-22)
+        answer = bool(self.calls) and nd_phil_facts.only_asks(self.said)
+        if not answer and not any(c["tool"] in nd.PHIL_DOING_TOOLS for c in self.calls):
             claim = F.claimed(text, list(nd_open.NAMES.values()), looked=bool(self.calls))
             if claim:
                 nd.log(f"Reads like a claim: {claim[:80]!r}", "info")

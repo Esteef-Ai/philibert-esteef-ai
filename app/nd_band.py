@@ -537,6 +537,18 @@ def tool(name, a, db_path):
                 row = dict(a.get("fields") or {})
                 if a.get("id"):
                     row["id"] = a["id"]
+                for k, (word, table) in _REFS.items():       # "The Anchor" where its number belongs, or a number nobody has
+                    v = str(row.get(k) if row.get(k) is not None else "").strip().lstrip("#")
+                    if not v:
+                        continue
+                    if v.isdigit():
+                        hit = con.execute(f"SELECT id FROM {table} WHERE id = ? AND deleted = 0", (int(v),)).fetchone()
+                    else:
+                        hit = con.execute(f"SELECT id FROM {table} WHERE lower({REQUIRED[table]}) = lower(?) AND deleted = 0", (v,)).fetchone()
+                    if not hit:
+                        have = ", ".join(f"#{x[0]} {x[1]}" for x in con.execute(f"SELECT id, {REQUIRED[table]} FROM {table} WHERE deleted = 0 LIMIT 20"))
+                        raise BandError(f"there is no {word} {v!r}. Nothing was saved. The {table} are: {have or 'none yet'}. Use one of these, or add the {word} first")
+                    row[k] = hit[0]
                 daily_backup(con, db_path)
                 r = save(con, t, row)
                 return ("Changed " if a.get("id") else "Added ") + _line(_table(t), r, con)

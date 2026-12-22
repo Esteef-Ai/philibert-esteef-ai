@@ -366,7 +366,6 @@ def long_history(n):
 
 class Phil:
     long = 0
-    loop = ""            # --loop
 
     def __init__(self, run_dir, ollama_url, ollama_exe=None, python=None):
         self.run_dir, self.ollama_url = run_dir, ollama_url
@@ -374,8 +373,6 @@ class Phil:
         self.url = f"http://127.0.0.1:{self.port}"
         env = dict(os.environ, ND_OPEN_DRY="1", ND_PORTABLE="1", ND_DATA_DIR=str(run_dir / "data"), PHILIBERT_ROOT=str(run_dir),
                    ND_PORT=str(self.port), ND_OLLAMA_URL=ollama_url, PYTHONIOENCODING="utf-8", HF_HUB_OFFLINE="1")
-        if self.loop:
-            env["ND_PHIL_LOOP"] = self.loop
         if ollama_exe:
             env["ND_OLLAMA_EXE"] = str(ollama_exe)
         self.log = open(run_dir / "phil.log", "a", encoding="utf-8")
@@ -542,7 +539,6 @@ def run(args):
         items = [i for i in items if i["id"] in want]
     if args.set:
         items = [i for i in items if (i.get("set") == "new") == (args.set == "new")]
-    Phil.loop = args.loop or ""
     if not args.long:
         items = [i for i in items if not i.get("long_only")]       # recall items need the earlier chat
     run_dir = RUNS / (args.name or datetime.now().strftime("%Y-%m-%d_%H%M"))
@@ -692,7 +688,6 @@ def main():
     ap.add_argument("--app-commit", help="run Philibert's app/ as it was at this commit (keeps a chunked run on one version)")
     ap.add_argument("--only", help="comma-separated item ids")
     ap.add_argument("--set", choices=("new", "known"), help="only the questions added 2026-12-21 (never used for tuning), or only the older ones")
-    ap.add_argument("--loop", choices=("own", "shared"), help="which chat loop answers: Phil's own (nd_phil_chat.py) or the one shared with NeuralDock")
     ap.add_argument("--long", type=int, default=0, help="N exchanges of earlier chat (long_chat.json) in front of "
                     "every request, to see what a long conversation costs; use its own --name")
     ap.add_argument("--drive", help="a Philibert folder whose own Ollama and models to use, e.g. E:\\Philibert")
