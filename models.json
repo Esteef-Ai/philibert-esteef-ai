@@ -7,6 +7,7 @@
      "note": "The everyday tier for a 6-8 GB graphics card."},
     {"tag": "qwen3:14b", "plain_name": "Sharper everyday helper", "good_for": "Longer writing, trickier questions and more careful answers. Wants a graphics card with 12 GB or more.", "label": "Qwen3 14B", "tier": "14B", "size_gb": 9.3, "min_gpu_gb": 10, "auto": true,
      "note": "Sharper answers; wants a 12-16 GB graphics card."},
+    {"tag": "hf.co/openbmb/MiniCPM5-15B-A2.5B-GGUF:Q4_K_M", "plain_name": "Quick, sharp helper", "good_for": "Everyday questions, your band, recipes, notes and files. It scored highest on our own tests and answers fastest. A bigger download than the Everyday helper; tested on a 16 GB graphics card.", "label": "MiniCPM5 15B", "tier": "15B", "size_gb": 9.1, "min_gpu_gb": 12, "auto": false, "setup_editions": [], "note": "OpenBMB's MiniCPM5, a 'mixture' model that wakes only 2.5B at a time. 162 of 166 on Philibert's own quiz (the 8B: 160) in 3 seconds a question. Never picked automatically."},
     {"tag": "hf.co/EsteefAi/Qwen3.8-27B-ZB-IQ4_XS-GGUF-mirror:ZB4.00-MIN-v5.1-IQ4_XS", "plain_name": "Big, careful thinker", "good_for": "Hard reasoning, long documents, planning and coding. Needs a 16 GB graphics card and loads slowly from a drive.", "label": "Qwen3.8 27B", "tier": "27B",
      "size_gb": 13.7, "min_gpu_gb": 16, "auto": false,
      "note": "The strongest, for a 16 GB card. Slow to start from a USB drive; never picked automatically."},
