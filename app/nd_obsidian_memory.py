@@ -93,6 +93,7 @@ MEMORY_CATEGORIES = [
 ]
 
 DEFAULT_BUDGET = 12000          # characters, not tokens (~3k tokens)
+INDEX_CHARS = 1500           # the list of what the vault holds may take this much of it, whatever its size
 MARKER_KEY = "nd_generated"     # front-matter flag proving ND wrote a note
 
 # Never kept as a memory, whoever asks: passwords, codes, keys, card and account numbers. On 2026-11-29 a chat
@@ -278,6 +279,32 @@ class ObsidianMemory:
                 continue
             out.append(p)
         return sorted(out)
+
+    def known_notes(self) -> List[Path]:
+        """The notes that are memory: all but the build logs.
+
+        Studio and the foreman write a folder of task notes for every project they build. Measured 2026-12-21: 872 of
+        1,085 notes were such logs; the list of notes alone was 35,000 characters (13,800 tokens, 42% of a 32K window)
+        in every request, a search for "spending report" returned pieces of them, and since the list alone was over the
+        12,000-character budget not one relevant note reached the model any more. A build's own summary note
+        ("Foreman - <project>.md") stays. More folders to leave out: config "obsidian_skip" (paths in the vault)."""
+        skip = [str(s).replace("\\", "/").strip("/").lower() for s in self.config.get("obsidian_skip") or [] if str(s).strip()]
+        notes, logs = self.all_notes(), {}
+
+        def is_build(d: Path) -> bool:
+            if d not in logs:
+                logs[d] = (d / "00 Rules.md").is_file() and (d / "20 Lessons.md").is_file()
+            return logs[d]
+        out = []
+        for p in notes:
+            rel = p.relative_to(self.vault).as_posix().lower()
+            if any(rel == s or rel.startswith(s + "/") for s in skip):
+                continue
+            build = is_build(p.parent) or (p.parent.name == "tasks" and is_build(p.parent.parent))
+            if build and not p.name.startswith("Foreman - "):
+                continue
+            out.append(p)
+        return out
 
     def memory_notes(self) -> List[Path]:
         if not self.available or not self.mem_dir.is_dir():
@@ -533,7 +560,7 @@ class ObsidianMemory:
     def index_lines(self) -> List[str]:
         """One line per non-memory note: the vault's shape, always injected."""
         rows = []
-        for path in self.all_notes():
+        for path in self.known_notes():
             if self.mem_dir and path.parent == self.mem_dir:
                 continue
             fm, body = self._read_note(path)
@@ -553,6 +580,35 @@ class ObsidianMemory:
                 bits.append("#" + " #".join(str(t) for t in tags[:5]))
             rows.append("- " + " ".join(bits))
         return rows
+
+    def index_block(self, cap: int = INDEX_CHARS) -> str:
+        """What the vault holds, never more than about cap characters: every note while they fit on one line each, else the
+        folders with how many notes each has and a few of their names. The rest is found by searching."""
+        rows = self.index_lines()
+        if not rows:
+            return ""
+        full = "\n".join(rows)
+        if len(full) <= cap:
+            return "## Vault index (every note; ask to read any of these)\n" + full
+        folders: Dict[str, List[Path]] = {}
+        for p in self.known_notes():
+            if self.mem_dir and p.parent == self.mem_dir:
+                continue
+            parts = p.relative_to(self.vault).parts[:-1]
+            folders.setdefault("/".join(parts[:2]) or "(top)", []).append(p)
+        out = [f"## Vault index ({len(rows)} notes, by folder - search the notes to find or read one)"]
+        used, left = len(out[0]), 0
+        for name, notes in sorted(folders.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            names = sorted((p.stem for p in notes), key=len)
+            line = f"- {name}: {len(notes)} - " + ", ".join(names[:3]) + (", ..." if len(names) > 3 else "")
+            if used + len(line) + 1 > cap - 40:
+                left += 1
+                continue
+            out.append(line)
+            used += len(line) + 1
+        if left:
+            out.append(f"- and {left} more folder(s)")
+        return "\n".join(out)
 
     def _score(self, path: Path, query_tokens: set) -> float:
         fm, body = self._read_note(path)
@@ -634,7 +690,7 @@ class ObsidianMemory:
                 self.last_error = f"lookup failed: {exc}"
         if not hits:
             qt = _tokens(query)
-            scored = sorted(((self._score(p, qt), p) for p in self.all_notes()), key=lambda x: (-x[0], str(x[1])))
+            scored = sorted(((self._score(p, qt), p) for p in self.known_notes()), key=lambda x: (-x[0], str(x[1])))
             hits = [(p.stem, self._read_note(p)[1].strip()) for sc, p in scored[:k] if sc > 0]
         for crumb, text in hits:
             piece = f"### {crumb}\n{text}"
@@ -663,16 +719,14 @@ class ObsidianMemory:
             used += len(atomic)
 
         # Tier 2 -- vault index, always
-        rows = self.index_lines()
-        if rows:
-            block = ("## Obsidian vault index (all notes available)\n"
-                     + "\n".join(rows))
+        block = self.index_block()
+        if block:
             parts.append(block)
             used += len(block)
 
         # Tier 3 -- full bodies, most relevant first, until the budget runs out
         qt = _tokens(user_text)
-        candidates = [p for p in self.all_notes()
+        candidates = [p for p in self.known_notes()
                       if not (self.mem_dir and p.parent == self.mem_dir)]
         scored = sorted(((self._score(p, qt), p) for p in candidates),
                         key=lambda x: (-x[0], str(x[1])))

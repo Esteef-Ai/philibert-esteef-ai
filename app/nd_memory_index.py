@@ -433,7 +433,7 @@ class MemoryIndex:
             raw = old_vecs_raw[i] if i < len(old_vecs_raw) else ""
             by_file.setdefault(ch.get("rel", ""), []).append((ch, raw))
 
-        notes = self.obs.all_notes()
+        notes = self.obs.known_notes()             # build logs are not memory
         live = {}
         chunks: List[dict] = []
         raw_vecs: List[str] = []
@@ -511,7 +511,7 @@ class MemoryIndex:
             return
         try:
             live = {}
-            for p in self.obs.all_notes():
+            for p in self.obs.known_notes():
                 live[str(p.relative_to(self.obs.vault))] = self._sig(p)
             if live != self._file_sig:
                 self.refresh()
@@ -620,10 +620,8 @@ class MemoryIndex:
             used += len(atomic)
 
         # Tier 2 -- one line per note, so the model always knows what exists
-        rows = self.obs.index_lines()
-        if rows:
-            block = ("## Vault index (every note; ask to read any of these)\n"
-                     + "\n".join(rows))
+        block = self.obs.index_block()             # small whatever the vault's size: what is left of the budget is for real notes
+        if block:
             parts.append(block)
             used += len(block)
 
@@ -634,7 +632,7 @@ class MemoryIndex:
             # No query, or nothing matched. Fall back to whole notes so an
             # empty-query call still carries real content. The shared rendering
             # loop below does all the budget accounting.
-            for p in self.obs.all_notes():
+            for p in self.obs.known_notes():
                 if self.obs.mem_dir and p.parent == self.obs.mem_dir:
                     continue
                 _fm, body = self.obs._read_note(p)
