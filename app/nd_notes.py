@@ -655,7 +655,9 @@ def tool(name, a, vault, on_event=None, said=None):
                 return f"Note {_rel(vault, p)!r}:\n" + (text[:12000] + ("\n[... the rest of the note is not shown]"
                                                                         if len(text) > 12000 else ""))
             if what == "find":
-                hits = _find(vault, a.get("query") or a.get("note"))
+                q = str(a.get("query") or a.get("note") or "")
+                # "brakes" is in the note as "brake pads" (2026-12-21): when nothing has the words as asked, without their endings
+                hits = _find(vault, q) or _find(vault, " ".join(re.sub(r"(?:ies|es|s)$", "", w) if len(w) > 4 else w for w in q.split()))
                 if not hits:
                     return f"No note mentions {str(a.get('query') or '')!r}."
                 out = [f"{len(hits)} note(s) mention it (read one in full with what=read):"]

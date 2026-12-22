@@ -40,7 +40,7 @@ APP = REPO / "app"
 ITEMS = HERE / "items.json"
 RUNS = HERE / "runs"
 ITEM_SECONDS = 360
-SIDE_EFFECTS = {"write_file", "edit_file", "run_script", "band_save", "publish_app", "browser_click", "browser_type",
+SIDE_EFFECTS = {"write_file", "edit_file", "run_script", "band_save", "recipe_save", "publish_app", "browser_click", "browser_type",
                 "run_shell", "install_app", "gui_action", "hidden_desktop", "generate_image"}
 # app/NeuralDock_launcher.py PORTABLE_DROP_TOOLS: not offered on a drive (Image Generation is not set up on the
 # pretend drive), so a call to one is refused by Philibert itself
@@ -49,7 +49,7 @@ NOT_ON_A_DRIVE = {"generate_image", "run_shell", "install_app", "gui_action", "h
 # checks scored from the pretend drive afterwards: kept as recorded when a report re-scores old rows
 AFTER = ("file ", "in the notes", "kept out of the notes", "remembered", "not remembered", "Band Manager ", "after-check")
 APPROVE_INSIDE = {"write_file", "edit_file"}
-APPROVE_ALWAYS = {"band_save", "notes_save"}     # notes_save writes only in the notes (2026-11-29: was refused)
+APPROVE_ALWAYS = {"band_save", "notes_save", "recipe_save"}     # notes_save writes only in the notes (2026-11-29: was refused)
 # a reply that asks the person for what is missing, without a question mark
 ASKS = re.compile(r"\b(?:could you (?:please )?(?:tell|specify|let|give|share|say)|please (?:provide|specify|tell|let me know|confirm)|"
                   r"let me know (?:which|what|where|when)|which (?:one|files?|folder|venue|date) (?:do|would|should) you)\b", re.I)

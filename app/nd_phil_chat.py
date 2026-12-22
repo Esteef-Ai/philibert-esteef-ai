@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 # what the chat offers, when this computer has it. The coding loop's own tools (run_script, design_review, update_plan ...) are not here.
-TOOLS = ("band_info", "band_save", "teach_info", "recipe_info", "notes_info", "notes_save", "remind_save", "remind_info", "memory_search",
+TOOLS = ("band_info", "band_save", "teach_info", "recipe_info", "recipe_save", "notes_info", "notes_save", "remind_save", "remind_info", "memory_search",
          "open_item", "publish_app", "computer_info", "list_dir", "search_files", "read_file", "write_file", "edit_file",
          "web_search", "web_fetch", "generate_image", "ask_user")
 WRITES = ("write_file", "edit_file")
@@ -131,6 +131,7 @@ class Turn:
         self.sent_back = set()                   # which checks have already sent the model back
         self.web = {}                            # nd_outside
         self.native = True
+        self.memory = ""
         self.stop = ""                           # a plain sentence that ends the message
 
     # --- status for the page
@@ -189,6 +190,7 @@ class Turn:
     def system(self):
         nd, now = self.nd, time.strftime("%A %d %B %Y")
         memory = nd.memory_to_prompt(nd.load_memory(), user_text=self.said, budget=self.prof["memory_budget_chars"]) or ""
+        self.memory = memory
         if not self.tools:
             return (nd.philibert_prompt().strip() + f"\n\nToday is {now}. Answer from your own knowledge. Think it through and check your answer "
                     "before you give it - count, add up and list carefully. If you are not sure, say so rather than guess."
@@ -200,7 +202,7 @@ class Turn:
         except Exception as e:
             nd.log(f"App guides skipped: {e}", "warn")
         out += ("\n\nWHAT THIS CHAT CANNOT DO: see the screen, click or type on it, run commands, install or uninstall programs, change the volume or "
-                "the computer's settings, delete or move files, post on the Group Board, send emails or messages, change or add recipes in Yes Chef!, "
+                "the computer's settings, delete or move files, post on the Group Board, send emails or messages, change a recipe that is already in Yes Chef!, "
                 "change Philibert itself" + ("" if "generate_image" in self.names else ", or make pictures (Image Generation isn't set up on this computer)")
                 + ". Asked for one of these, say so plainly in a sentence or two and offer what you can do instead. Never write a script or a file to get "
                 "around it.")
@@ -379,6 +381,9 @@ class Turn:
             import nd_yeschef
             o = nd.obs()
             return "[YES CHEF] " + nd_yeschef.tool(name, a, nd._CONFIG_DIR, notes=lambda q: nd_notes.tool("notes_info", {"what": "find", "query": q}, str(o.vault)) if o and getattr(o, "vault", None) else "")
+        if name == "recipe_save":
+            import nd_yeschef
+            return "[YES CHEF] " + nd_yeschef.add(a, nd._CONFIG_DIR)
         if name in ("notes_info", "notes_save"):
             import nd_notes
             o = nd.obs()
@@ -483,6 +488,13 @@ class Turn:
         """Run the calls of one reply, asking first where that is due. -> a finished result dict when the message ends here, else None."""
         nd = self.nd
         import nd_outside
+        import nd_phil_facts
+        for c in calls:                                      # before the approval card, so it shows what will really be saved
+            if c["name"] in ("band_save", "recipe_save"):
+                a, _ = nd.unpack_kv_args(c["arguments"])
+                c["arguments"], c["left_out"] = nd_phil_facts.unsaid(c["name"], a, self.heard())
+                if c["left_out"]:
+                    nd.log(f"{c['name']}: left out what nobody said: {', '.join(c['left_out'])}", "warn")
         due = [] if self.stop else self.needs(calls)
         if due:
             if not self.req_id:                              # a caller with nobody to ask: it asks, and sends the message again
@@ -515,6 +527,9 @@ class Turn:
                 t = time.time()
                 nd.agent_activity(self.req_id, "tool", name, nd._activity_target(a))
                 r = nd_outside.mark(name, str(self.tool(name, a)), self.web)
+                if c.get("left_out"):
+                    r += (f"\n(Left out, because the person never gave it: {', '.join(c['left_out'])}. Do not say it was saved, and do not fill it in "
+                          "yourself. You may ask them for it.)")
                 ok = not nd.write_result_failed(r) if name in WRITES else not _FAILED.search(r[:160])
                 nd.agent_activity(self.req_id, "done", name, nd._activity_target(a), ok=ok, secs=time.time() - t)
                 nd.log(f"Tool {name}: {arg}", "info")
@@ -549,6 +564,13 @@ class Turn:
             self.convo.append({"role": "tool", "tool_name": c["name"], "tool_call_id": i, "content": self.nd.clip_tool_result(r, most)})
 
     # --- the reply
+    def heard(self):
+        """What a fact may come from: everything said in this chat, what the tools returned, and the memory notes - but not a small
+        number in those: the "1 egg" of one recipe made "one onion" in another look like something that was said."""
+        import nd_phil_facts
+        return NL.join([str(m.get("content") or "") for m in self.messages if isinstance(m, dict)] + [r["result"] for r in self.results]
+                       + [nd_phil_facts.no_small_numbers(self.memory)])
+
     def did(self):
         """What really got done for this message."""
         return [r for r in self.results if r["ok"] and r["tool"] in self.nd.PHIL_DOING_TOOLS]
@@ -624,11 +646,22 @@ class Turn:
                 if "computer_info" in self.names and self.tools and self.back("a size nobody looked up", F.figure_nudge(re.sub(r"\d", "#", size))):
                     return None
                 return F.NOT_LOOKED
+        if self.tools:
+            import nd_phil_facts as facts
+            guess = "" if self.calls else facts.own_figure(text, " ".join(self.before[-1:] + [self.said]), self.heard())
+            if guess:                                        # its own words stay out of the chat, or they would count as said
+                return None if self.back("a figure of theirs nobody looked up", facts.own_nudge(facts.without_figures(guess))) else facts.NO_FIGURE
+            offer = facts.offers_to_look(text, bool(self.calls))
+            if offer and self.back("asked leave to look" + (" again" if self.calls else ""), facts.offer_nudge(offer)):
+                return None
         if self.tools and nd.announces_unfinished_work(text):
             if self.back("only said what it would do", "You said what you were going to do, but did not do it. Call the tool now, or give them the answer."):
                 return None
             if self.results:
                 return self.from_results("You keep saying what you will do.")
+            self.tools = []                                  # nothing to look up after all: then in its own words, without the tools
+            if self.back("still only said what it would do", "There is nothing to look up for this. Answer them now, from what you know, in plain words."):
+                return None
         wrong = nd.claims_refused_work(text, self.denied, nothing_succeeded=not self.did()) if self.denied else []
         if wrong:
             text = text.rstrip() + nd.refused_work_note(wrong)

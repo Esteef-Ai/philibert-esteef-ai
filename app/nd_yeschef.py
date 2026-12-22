@@ -1009,7 +1009,10 @@ def recipe_text(r, times=1.0):
         except (TypeError, ValueError):
             g = 0
         extra = ", ".join(x for x in (str(i.get("note") or ""), "optional" if i.get("optional") else "") if x)
-        out.append(f"- {i.get('name')}: " + (_amount(g) if g else "no amount given") + (f" ({extra})" if extra else ""))
+        said = str(i.get("said") or "")                   # "2 cups": added from the chat, where it was not given by weight
+        if not g and said:
+            extra = ", ".join(x for x in (extra, f"for the recipe as written, not x{times:g}" if times != 1 else "") if x)
+        out.append(f"- {i.get('name')}: " + (_amount(g) if g else said or "no amount given") + (f" ({extra})" if extra else ""))
     out.append("Steps:")
     for n, s in enumerate(r.get("steps") or [], 1):
         out.append(f"{n}. {s.get('title') or ''}{_mins(s)}" + (f": {s['detail']}" if s.get("detail") else "")
@@ -1056,6 +1059,53 @@ def tool(name, args, data_dir, notes=None):
         if found:
             out += "\n\nTheir notes were searched too (a recipe there is theirs as well; times does not scale it):\n" + found
     return out
+
+
+_WEIGHT = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*(kg|kilos?|kilograms?|g|gr|grams?)\b\.?\s*$", re.I)
+
+
+def add(args, data_dir):
+    """recipe_save: one new recipe. Never touches one that is there; the page picks it up by itself (rev)."""
+    name = " ".join(str(args.get("name") or "").split())[:120]
+    if not name:
+        return "[ERROR] The recipe needs a name. Ask them."
+    rows = lambda v: [x if isinstance(x, dict) else {"name": str(x), "title": str(x)} for x in (v if isinstance(v, list) else []) if x][:80]   # noqa: E731
+    things = []
+    for n, i in enumerate(rows(args.get("ingredients"))):
+        what = " ".join(str(i.get("name") or "").split())[:120]
+        amount = " ".join(str(i.get("amount") or (f"{i['grams']} g" if i.get("grams") else "")).split())[:60]
+        m = _WEIGHT.match(amount)
+        grams = float(m.group(1).replace(",", ".")) * (1000 if m.group(2).lower().startswith("k") else 1) if m else 0
+        note = str(i.get("note") or "")[:200]
+        if what:
+            flour = "flour" in what.lower()
+            things.append({"id": f"i{n + 1}", "name": what, "grams": grams, "kind": "flour" if flour else "", "flour": flour,
+                           "note": ", ".join(x for x in ("" if m else amount, note) if x), **({} if m or not amount else {"said": amount})})
+    if not things:
+        return "[ERROR] The recipe needs its ingredients. Ask them what goes in it."
+    if "steps" not in args:                             # they were left out, and then spoken of as saved (qwen3:8b, 2026-12-21)
+        return ("[ERROR] Nothing was saved yet: \"steps\" is missing. Call recipe_save again with the same recipe and every step they gave, each with a title "
+                "(and its minutes when they said them), or with \"steps\": [] when they gave none.")
+    steps = []
+    for n, s in enumerate(rows(args.get("steps"))):
+        try:
+            mins = float(s.get("minutes") or 0) or None
+        except (TypeError, ValueError):
+            mins = None
+        steps.append({"id": f"s{n + 1}", "title": str(s.get("title") or s.get("name") or f"Step {n + 1}")[:120], "detail": str(s.get("detail") or "")[:2000],
+                      "type": "wait" if mins and mins >= 20 else "active", "minutes": mins, "maxMinutes": None, "check": ""})
+    with _lock:
+        for r in load(data_dir)["recipes"].values():
+            if str(r.get("name") or "").strip().lower() == name.lower():
+                return f"[ERROR] There is already a recipe called \"{r['name']}\", and it was not touched. Changing it is done in Yes Chef!; a new one needs another name."
+    item = {"name": name, "parentId": None, "hypothesis": "", "yieldNote": str(args.get("makes") or "")[:120], "loafWeight": None,
+            "notes": str(args.get("notes") or "")[:4000], "tags": [], "ingredients": things, "steps": steps, "createdAt": int(time.time() * 1000)}
+    r = handle({"op": "save", "coll": "recipes", "id": f"chat-{int(time.time() * 1000)}", "item": item}, data_dir)
+    if not r.get("ok"):
+        return "[ERROR] " + str(r.get("msg") or "It was not saved.")
+    bare = [t["name"] for t in things if not t["grams"] and not t.get("said")]
+    return (f"[OK] \"{name}\" is in Yes Chef! now, with {len(things)} ingredients and " + (f"{len(steps)} steps." if steps else "no steps yet.")
+            + (f" No amount was given for: {', '.join(bare[:8])}. Tell them." if bare else ""))
 
 
 def _look(args, data_dir):

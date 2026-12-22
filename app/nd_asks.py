@@ -14,7 +14,7 @@ KINDS = [
     ("programs", "Starts a program"),
     ("code", "Runs a script it wrote"),
 ]
-_TOOLS = {"write_file": "files", "edit_file": "files", "notes_save": "notes", "band_save": "apps",
+_TOOLS = {"write_file": "files", "edit_file": "files", "notes_save": "notes", "band_save": "apps", "recipe_save": "apps",
           "run_script": "code"}
 
 

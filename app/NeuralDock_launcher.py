@@ -293,7 +293,7 @@ def philibert_prompt():
     out = ("\n\nYOU ARE PHILIBERT by Esteef.Ai, a private, general-purpose assistant: questions and answers, writing, notes, files and folders, pictures and simple coding. The Band Manager app keeps "
            "gigs, tours, merch and bills for people who play in a band - use it when they ask about those. The Yo Teach app keeps a teacher's students, classes, attendance, class notes "
            "and the lessons and worksheets made there - use teach_info when they ask about those. "
-           "Their recipes are kept in Yes Chef! - recipe_info reads them. "
+           "Their recipes are kept in Yes Chef! - recipe_info reads them, recipe_save adds a new one. "
            "The user's notes and memory are searchable: when they ask you to check your memory or notes, or the "
            "notes shown to you do not clearly answer a question about them, call memory_search - never guess. "
            "The Notes app holds their notes: notes_info finds and reads them, and when they ask you to note, jot down or "
@@ -7462,7 +7462,7 @@ def _written_paths(rows):
 
 TOOL_TIERS = {
     "list_dir":"green", "read_file":"green", "search_files":"green", "computer_info":"green",
-    "band_info":"green", "band_save":"yellow", "teach_info":"green", "recipe_info":"green", "memory_search":"green",
+    "band_info":"green", "band_save":"yellow", "teach_info":"green", "recipe_info":"green", "recipe_save":"yellow", "memory_search":"green",
     "notes_info":"green", "notes_save":"yellow",
     # a reminder only pops up later, and can be changed or deleted: no approval card (nd_reminders)
     "remind_save":"green", "remind_info":"green",
@@ -10205,6 +10205,7 @@ TOOL_SCHEMAS = [
   {"type":"function","function":{"name":"open_item","description":"Open something for the user: one of Philibert's apps (Band Manager, Notes, Yo Teach, TabCrafter, Yes Chef!, SpaceMap, Files, Control Panel ...) as a window on its desktop, a note (in Notes), a file or folder on this computer (Downloads, a PDF, a photo), or an installed program by its name (starting a program is approved by the user). Use it whenever they ask you to open, show, launch or start something. Say it is open only when this returns [OK].","parameters":{"type":"object","properties":{"what":{"type":"string","description":"The app, note, file or folder path, or program name, e.g. 'Band Manager', 'banana bread note', 'Downloads', 'VLC'"},"kind":{"type":"string","description":"Optional: app | note | file | folder | program, when the name could be more than one"}},"required":["what"]}}},
   {"type":"function","function":{"name":"teach_info","description":"Look up the teacher's records in the Yo Teach app: every class they teach (what=classes: days, times, room); today's classes with attendance, notes and class summaries; the students (by label, e.g. Student G, with their subject, level and documented supports); the lessons and worksheets already made; or one class meeting in full. Use it for any question about their classes, students, attendance, class notes or teaching documents. To make a new lesson or worksheet as Word + PDF files, tell them to use Yo Teach > Make.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"classes | today | students | docs | session"},"id":{"type":"integer","description":"With what=session: the class meeting's id"},"query":{"type":"string","description":"With what=students: words to filter by, e.g. a label or subject"}},"required":["what"]}}},
   {"type":"function","function":{"name":"recipe_info","description":"Read the recipes the user keeps in Yes Chef!: one recipe with its amounts, steps and times (what=read, query = its name, part of it, or an ingredient; times scales every amount), or the names of all of them (what=list). Use it for any question about their own recipes. It only looks: recipes are changed in Yes Chef!.","parameters":{"type":"object","properties":{"what":{"type":"string","description":"read | list"},"query":{"type":"string","description":"With what=read: the recipe's name, part of it, or an ingredient"},"times":{"type":"number","description":"Optional: multiply every amount, e.g. 2 to double it, 0.5 to halve it"}},"required":["what"]}}},
+  {"type":"function","function":{"name":"recipe_save","description":"Add a NEW recipe to the user's Yes Chef! (the user approves it). Use the amounts and steps they gave, or the recipe already written in this chat; never make up an amount: leave it out and say so. It cannot change a recipe that is already there.","parameters":{"type":"object","properties":{"name":{"type":"string"},"ingredients":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"amount":{"type":"string","description":"As they said it: 500 g, 2 cups, 1 tsp"},"note":{"type":"string"}},"required":["name"]}},"steps":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string","description":"A few words"},"detail":{"type":"string"},"minutes":{"type":"number"}},"required":["title"]}},"makes":{"type":"string","description":"Optional, e.g. 2 loaves"},"notes":{"type":"string"}},"required":["name","ingredients","steps"]}}},
   {"type":"function","function":{"name":"publish_app","description":"Put an app or page you built onto the user's desktop (Philibert's Full edition) as an icon they can open. Give the folder that holds it (with index.html) or a single .html file, and a short name. Publishing again with the same name updates it.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path of the app's folder, or of one .html file"},"name":{"type":"string","description":"The icon's name, e.g. 'Setlist Timer'"},"entry":{"type":"string","description":"Optional: the page to open, if not index.html"},"icon":{"type":"string","description":"Optional: an image file inside the folder to use as the icon"}},"required":["path","name"]}}},
   {"type":"function","function":{"name":"computer_info","description":"Facts about THIS computer: every drive's total size, used and free space and format (C:, D:, USB drives), memory, processor, graphics card and OS. Use it for any question about disk space, drive size, RAM or hardware - never a shell command.","parameters":{"type":"object","properties":{}}}},
   {"type":"function","function":{"name":"design_review","description":"LOOK at an HTML file you have written: renders it in a real headless browser at desktop and mobile sizes, runs automated checks, and returns a critique of how it actually looks. ALWAYS call this after writing or editing any HTML/CSS page, before telling the user it is done. It is the only way you can see your own output - without it you are working blind. Fast (a few seconds) and read-only.","parameters":{"type":"object","properties":{"path":{"type":"string","description":"Absolute path to the .html file to render and review"},"brief":{"type":"string","description":"Optional: the design brief or intent to judge it against, e.g. the palette, mood and audience you were aiming for"}},"required":["path"]}}},
@@ -12882,7 +12883,7 @@ def spec_block(task, workspace=None, limit=SPEC_PLAN_CHARS):
 
 # Philibert: tools that change or open something. A reply that says something was added, saved or opened is only
 # true when one of these ran (after10 quiz, 8B: "the gig has been added" after only band_info).
-PHIL_DOING_TOOLS = {"write_file", "edit_file", "band_save", "notes_save", "remind_save", "open_item", "publish_app",
+PHIL_DOING_TOOLS = {"write_file", "edit_file", "band_save", "recipe_save", "notes_save", "remind_save", "open_item", "publish_app",
                     "generate_image", "run_script"}
 
 
@@ -13071,7 +13072,11 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
     for fpath in found_paths[:3]:  # max 3 auto-lookups
         fpath = fpath.rstrip("?.,;")
         p = Path(fpath)
-        if p.exists():
+        try:                    # "https://example.com/a" reads as a path on drive s:, and Windows may answer with a network error
+            there = p.exists()
+        except OSError:
+            there = False
+        if there:
             if p.is_dir():
                 result = fs_list_dir(fpath)
                 auto_tool_results.append(f"[AUTO LIST_DIR {fpath}]:{result}")
@@ -13448,8 +13453,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
         system_content += (
             "\n\nWHAT PHILIBERT'S CHAT CANNOT DO, whatever any list above says: see the screen, click or type on it, "
             "run commands, install or uninstall programs, change the volume or the computer's settings, delete "
-            "files, post on the Group Board, send emails or messages, change or add recipes in Yes Chef! "
-            "(recipe_info only reads them), change Philibert itself (its code, its program folder, how it "
+            "files, post on the Group Board, send emails or messages, change a recipe that is already in Yes Chef! "
+            "(recipe_save only adds new ones), change Philibert itself (its code, its program folder, how it "
             "works - say so and don't go looking for its folder), or ring a loud alarm on the phone (a reminder "
             "with remind_save pops up on Philibert's desktop instead - offer that)"
             + ("" if "generate_image" not in portable_drop() else
@@ -13955,6 +13960,9 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             if name == "teach_info":
                 import nd_yoteach
                 return "[YO TEACH] " + nd_yoteach.tool(name, a, _CONFIG_DIR / "yoteach.db")
+            if name == "recipe_save":
+                import nd_yeschef
+                return "[YES CHEF] " + nd_yeschef.add(a, _CONFIG_DIR)
             if name == "recipe_info":
                 import nd_notes
                 import nd_yeschef

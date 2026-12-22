@@ -1,0 +1,183 @@
+"""What Phil may state or save about the person's own things (2026-12-21).
+
+  unsaid(name, args, heard)       -> (args without the details nobody gave, [their names]). "Add a new song called Paper Boats"
+                                     was saved with a key, a tempo and a length the model made up.
+  own_figure(text, asked, known)  -> the words of a reply that put a figure on the person's own recipe, gig, bill ... which stands
+                                     nowhere in the conversation, "" when there are none.
+  offers_to_look(text, found)     -> the words with which a reply asks leave to look something up. Looking changes nothing: do it.
+
+heard / known: everything the person said, what the tools returned, and what was said before - as one text.
+Whatever cannot be judged is left alone: a dropped true detail is worse than a kept doubtful one, so only values of a kind that is
+plainly there or plainly not (numbers, times, addresses, a key) are looked at.
+"""
+import re
+
+_WORDS = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+                                     "eighteen nineteen twenty".split())}
+_WORDS.update({"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100, "thousand": 1000,
+               "half": 0.5, "quarter": 0.25, "dozen": 12, "couple": 2, "a": 1, "an": 1, "noon": 12, "midnight": 0})
+_NUM = re.compile(r"(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(k\b)?", re.I)
+_CLOCK = re.compile(r"\b(\d{1,2})[:.](\d{2})\b")
+
+
+def numbers(text, articles=True):
+    """Every number a text gives, also in words and as minutes and seconds. articles: "a pinch" is one of them."""
+    s, out = str(text or "").lower(), set()
+    for m in _NUM.finditer(s):
+        try:
+            n = float(m.group(1).replace(",", "").rstrip("."))
+        except ValueError:
+            continue
+        out |= {n, n * 1000} if m.group(2) else {n}
+    for a, b in _CLOCK.findall(s):
+        out |= {float(a) * 60 + float(b), float(a) + float(b) / 60}
+    for a, b in re.findall(r"\b(\d+)\s*/\s*(\d+)\b", s):
+        if float(b):
+            out.add(float(a) / float(b))
+    for w in re.findall(r"[a-z]+", s):
+        if w in _WORDS and (articles or w not in ("a", "an")):
+            out.add(float(_WORDS[w]))
+    for tens, one in re.findall(r"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ -](one|two|three|four|five|six|seven|eight|nine)\b", s):
+        out.add(float(_WORDS[tens] + _WORDS[one]))
+    for one, big in re.findall(r"\b([a-z]+)\s+(hundred|thousand)\b", s):
+        if one in _WORDS:
+            out.add(float(_WORDS[one] * _WORDS[big]))
+    return out
+
+
+def no_small_numbers(text):
+    return re.sub(r"(?<![\d.,:/-])\d{1,2}(?![\d.,:/-]*\d)|\b(?:" + "|".join(w for w in _WORDS if w not in ("a", "an")) + r")\b", " ", str(text or ""), flags=re.I)
+
+
+def _near(v, have):
+    return any(abs(v - h) <= max(0.011, abs(v) * 0.001) for h in have)
+
+
+def _given(v, have):
+    """v was said, or is one step of arithmetic from it: minutes for seconds or hours, kilos for grams, a price times how many."""
+    if _near(v, have) or any(_near(v, {h * f for h in have}) for f in (60, 3600, 1000)):
+        return True
+    small = [h for h in have if 0 < h <= 10000][:40]
+    return any(_near(v, {a * b, a + b, a - b, a / b, a * 60 + b}) for a in small for b in small if a != b or v == a * b)
+
+
+def _float(v):
+    try:
+        return float(str(v).replace(",", "").strip("$£€ "))
+    except ValueError:
+        return None
+
+
+_COUNTS = {"capacity", "fee", "set_length", "bpm", "length_sec", "price", "cost", "stock", "qty", "amount"}
+_CLOCKS = {"set_time", "load_in"}
+_LETTERS = {"email", "phone", "website"}
+_NAMES = {"address", "city", "person"}
+
+
+def _ok(field, v, heard, have):
+    low = heard.lower()
+    if v in (None, "", []) or isinstance(v, bool):
+        return True
+    if field in _COUNTS:
+        n = _float(v)
+        return n is None or n == 0 or _given(n, have)
+    if field in _CLOCKS:
+        m = _CLOCK.match(str(v).strip())
+        h = float(m.group(1)) if m else None
+        return h is None or _near(h, have) or _near(h - 12, have) or _near(h + 12, have) or any(w in low for w in ("noon", "midday", "midnight"))
+    if field in _LETTERS:
+        flat = lambda t: re.sub(r"[^a-z0-9@.]", "", t.lower())   # noqa: E731
+        return flat(str(v)) in flat(heard) or re.sub(r"^https?(?:www\.)?", "", flat(str(v))) in flat(heard)
+    if field == "key":
+        note = re.match(r"\s*([a-g])\s*(#|b|sharp|flat)?", str(v), re.I)
+        return not note or bool(re.search(rf"\b{note.group(1)}(?:\s*(?:#|b|sharp|flat))?\s*(?:m\b|min|maj)|\b(?:key of|in|key:?|key is)\s+(?:the key of\s+)?{note.group(1)}\b", heard, re.I)) \
+            or bool(re.search(rf"\b{note.group(1).upper()}(?:#|b|m|\b(?!\s+[a-z]))", heard)) and note.group(1).lower() != "a"
+    if field in _NAMES:
+        return any(w in low for w in re.findall(r"[^\W\d_]{3,}", str(v).lower())) or not re.search(r"[^\W\d_]{3,}", str(v))
+    return True
+
+
+def unsaid(name, args, heard):
+    heard, args = str(heard or ""), dict(args or {})
+    have, gone = numbers(heard), []
+    if name == "band_save" and isinstance(args.get("fields"), dict):
+        keep = {}
+        for k, v in args["fields"].items():
+            if _ok(k, v, heard, have):
+                keep[k] = v
+            else:
+                gone.append(k)
+        args["fields"] = keep
+    elif name == "recipe_save":
+        for part, keys in (("ingredients", ("amount", "grams")), ("steps", ("minutes",))):
+            rows = []
+            for r in args.get(part) if isinstance(args.get(part), list) else []:
+                r = dict(r) if isinstance(r, dict) else r
+                for k in keys if isinstance(r, dict) else ():
+                    n = numbers(re.sub(r"\ban?\b", "", str(r.get(k) or ""), flags=re.I))
+                    if n and not all(_given(x, have) for x in n):
+                        r.pop(k)
+                        gone.append(f"{k} of {str(r.get('name') or r.get('title') or part)[:40]}")
+                rows.append(r)
+            if rows:
+                args[part] = rows
+    return args, gone
+
+
+# ------------------------------------------------------------------------------- the reply
+_OWN = (r"recipes?|cakes?|dough|loaf|bread|gigs?|shows?|setlists?|sets?|songs?|venues?|bills?|fees?|invoices?|tours?|merch|stock|money|income|expenses?|"
+        r"class(?:es)?|students?|lessons?|notes?|reminders?|calendar|schedule|contacts?|suppliers?|budget|band")
+_HEDGE = re.compile(r"\b(?:if|usually|typically|generally|for example|e\.g\.|say|would|should|could|can|might|try|recommend|suggest|at least|suppose|imagine|"
+                    r"average|let me|most|about how|don't have|do not have|couldn't|can't|not sure)\b", re.I)
+
+
+# "one onion", "two eggs": a count in words. Not "one of your gigs", "that one", "one thing"
+_COUNT = re.compile(r"\b(?:(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty)\s+"
+                    r"(?!of\b|or\b|and\b|thing|more\b|by\b|way\b|that\b|is\b|for\b|to\b|at\b)[a-z]{3,})", re.I)
+
+
+def own_figure(text, asked, known):
+    if not re.search(rf"\b(?:{_OWN})\b", f"{asked} {text}", re.I):
+        return ""
+    have = numbers(known, articles=False)
+    for s in re.split(r"(?<=[.!?])\s+|\n", str(text or "")):
+        s = re.sub(r"^\s*(?:\d+[.)]|[-*])\s+", "", s)
+        if s.rstrip().endswith("?") or _HEDGE.search(s) or not re.search(r"\b(?:your|you(?:'ve| have)|you're|our|we(?:'ve| have))\b", s, re.I):
+            continue
+        for m in _NUM.finditer(s):
+            n = _float(m.group(1).rstrip(","))
+            if n is not None and not _near(n, have):
+                return " ".join(s.split())[:160]
+        for m in _COUNT.finditer(s):
+            if not any(_near(n, have) for n in numbers(m.group(1), articles=False)):
+                return " ".join(s.split())[:160]
+    return ""
+
+
+def without_figures(words):
+    """The sentence with its made-up figure struck out: repeated as it was, it would count as something that was said."""
+    return re.sub(r"\d", "#", _COUNT.sub(lambda m: m.group(0).replace(m.group(1), "#", 1), words))
+
+
+def own_nudge(words):
+    return (f'You wrote "{words[:120]}", but nothing was looked up for this message and that figure stands nowhere in this conversation. Look it up now '
+            "(recipe_info, band_info, teach_info, notes_info or remind_info), then answer from what it says.")
+
+
+NO_FIGURE = "I haven't got a real figure for that - I didn't find it, and I won't guess. Tell me which recipe, gig or note it is in and I'll look there."
+
+_OFFER = re.compile(r"\b(?:would you like me to|do you want me to|should i|shall i|want me to|i can|i could)\s+(?:also\s+|quickly\s+)?(?:check|look|search|list|read|see|find)\b"
+                    r"[^.?!\n]*[.?!]?", re.I)
+_MISS = re.compile(r"\b(?:isn't|is not|aren't|couldn't|could not|don't (?:have|see)|do not have|doesn't|does not|no|not|nothing|didn't|haven't)\b", re.I)
+
+
+def offers_to_look(text, looked):
+    m = _OFFER.search(str(text or ""))
+    if not m or looked and not _MISS.search(str(text)[:m.start()]):
+        return ""                                   # an answer with an offer after it is fine
+    return m.group(0).strip()
+
+
+def offer_nudge(words):
+    return (f'You wrote "{words[:120]}". Looking changes nothing and needs no permission. If looking would help with what they asked, do it now with a tool '
+            "(recipe_info for a recipe, band_info for gigs, bills and people, teach_info, notes_info, remind_info) and answer from what you find. If it would not, answer them without the offer.")
