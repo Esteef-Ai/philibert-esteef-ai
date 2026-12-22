@@ -191,3 +191,33 @@ def own_code(text):
 OWN_CODE_NOTE = ("\n\n[Philibert: this asks to change Philibert itself - its code or program folder. You can't do "
                  "that from the chat and no tools are offered for it. Say so warmly in one or two sentences, and "
                  "say that Feedback Shooter (on Philibert's desktop) sends ideas like this to its makers.]")
+
+
+# ---- a figure about this computer that nobody looked up -------------------------------------------------------
+# Measured in the after9 and after10 quizzes (4B): "And the D drive?" -> "Your D drive has 140 GB free out of 700 GB",
+# with no tool run; another run said 40 out of 256. computer_figure() is only asked when no tool ran for the message.
+_SIZE = r"\d[\d.,]*\s*(?:[KMGT]i?B|gigabytes?|terabytes?|megabytes?|(?:%|percent)(?=\s+(?:full|free|used|empty|of (?:it|the|your))))(?!\w)"
+_MINE = (r"(?:\b(?:your|the|this)\s+(?:[A-Z]:?\s+)?(?:drive|disk|SSD|hard drive|computer|PC|laptop|memory|RAM|graphics card|GPU|video card|VRAM)\b"
+         r"|\b(?:drive\s+[A-Z]\b|[A-Z]:(?:\\|\s|$)))")
+_FIGURE = re.compile(rf"{_MINE}[^.!?\n]{{0,40}}?\b(?:has|is|have|shows|with|contains|currently|:)\s[^.!?\n]{{0,40}}?({_SIZE})"
+                     rf"|\b(?:there(?:'s| is| are)|you have|you've got|it has)\s[^.!?\n]{{0,25}}?({_SIZE})[^.!?\n]{{0,40}}?{_MINE}", re.I)
+_MAYBE = re.compile(r"\b(?:if|usually|typically|for example|e\.g\.|say|would|should|could|might|at least|needs?|requires?|suppose|imagine|average)\b", re.I)
+
+
+def computer_figure(text, context=""):
+    """The words of a reply that give a size of this computer which stands nowhere in the conversation, "" when there are none."""
+    known = re.sub(r"[\s,]", "", str(context or "")).lower()
+    for m in _FIGURE.finditer(str(text or "")):
+        size = re.sub(r"[\s,]", "", m.group(1) or m.group(2)).lower()
+        start = max(str(text).rfind(c, 0, m.start()) for c in ".!?\n") + 1
+        if size not in known and not _MAYBE.search(str(text)[start:m.end()]):
+            return " ".join(m.group(0).split())
+    return ""
+
+
+def figure_nudge(words):
+    return (f'You wrote "{words[:90]}", but nothing was looked up for this message and that figure stands nowhere in this conversation. '
+            "Call computer_info now and answer from what it says.")
+
+
+NOT_LOOKED = "I don't have a real figure for that: nothing was looked up. The question \"How much space is on my drives?\" gets you the exact numbers."

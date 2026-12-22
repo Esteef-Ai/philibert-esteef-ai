@@ -2355,7 +2355,7 @@ function permListHtml(needs){
       '<span class="tool-tag run" style="border-color:'+col+';color:'+col+'">'+lbl+' &middot; '+String(t.tool||'').toUpperCase()+'</span>'+
       '<div style="margin-top:4px"><code style="font-size:10px;color:var(--cyan);white-space:pre-wrap;word-break:break-all">'+
         String(t.arg||'').slice(0,400).replace(/[<>&]/g,function(c){return {'<':'&lt;','>':'&gt;','&':'&amp;'}[c];})+'</code></div>'+
-      (t.warning?'<div style="margin-top:4px;color:var(--red);font-size:10px">&#9888; '+t.warning+'</div>':'')+
+      (t.warning?'<div style="margin-top:4px;color:var(--red);font-size:10px">&#9888; '+String(t.warning).replace(/[<>&]/g,function(c){return {'<':'&lt;','>':'&gt;','&':'&amp;'}[c];})+'</div>':'')+
       (t.scope?'<div style="margin-top:3px;color:var(--muted);font-size:9px">Approving covers: '+t.scope+'</div>':'')+
       '</div>';
   }).join('');
@@ -2380,7 +2380,7 @@ function askPermissionInline(jobId, needs){
   var msgEl=addMsg('assistant',''); var bub=msgEl?msgEl.querySelector('.mb'):null;
   if(!bub) return;
   var anyRed=needs.some(function(t){ return t.tier==='red'; });
-  var blocked=needs.filter(function(t){ return t.warning; });
+  var blocked=needs.filter(function(t){ return /^HARD-BLOCKED/.test(t.warning||''); });
   bub.classList.add('awaiting-approval');
   bub.innerHTML='<div class="approval-banner'+(anyRed?' red':'')+'">'+
     '<span class="approval-dot"></span>WAITING FOR YOU &mdash; THE TURN IS PAUSED, NOT FINISHED</div>'+

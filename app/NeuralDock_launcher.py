@@ -13743,6 +13743,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
     # a "continue" turn starts from what was failing.
     _tests_failing = {"v": (recall_ctx(session_id, "tests_failing") or "").strip() if session_id else ""}
     _readonly_run = {"n": 0}
+    import nd_outside
+    _outside = {}       # what this message has read from the web (nd_outside)
 
     def _off_target(a):
         """Is this write aimed somewhere the current step is not allowed to touch?
@@ -14884,6 +14886,23 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
             if _cw:
                 log(f"Reply still claims {_cw[:60]!r} with no tool run - said it wasn't done", "warn")
                 content = nd_fakecall.NOT_DONE
+        if not calls and PORTABLE and not all_tool_calls:
+            # "Your D drive has 140 GB free out of 700 GB" with nothing looked up (after9/after10 quiz, 4B). One nudge, then an honest line.
+            try:
+                import nd_fakecall
+                _fig = nd_fakecall.computer_figure(content, "\n".join(str(m.get("content") or "") for m in convo if isinstance(m, dict)))
+            except Exception as _fe:
+                _fig = ""
+                log(f"figure check skipped: {_fe}", "warn")
+            if _fig and "computer_info" in _avail_names and active_tools and not _readonly_run.get("figure_nudged"):
+                _readonly_run["figure_nudged"] = True
+                log(f"Reply gives {_fig[:60]!r} but nothing was looked up - one nudge", "warn")
+                # its own words stay out of the convo: there they would count as something that was said
+                convo.append({"role": "user", "content": nd_fakecall.figure_nudge(re.sub(r"\d", "#", _fig))})
+                continue
+            if _fig:
+                log(f"Reply still gives {_fig[:60]!r} without a look-up - said so instead", "warn")
+                content = nd_fakecall.NOT_LOOKED
         if not calls and workspace:
             calls = _salvage_code_blocks(content, workspace, _written_paths(all_tool_calls))
             if calls:
@@ -15436,7 +15455,8 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                         t = "red"
                 if t == "green":
                     continue
-                if PORTABLE:
+                _held = nd_outside.holds(c["name"], _outside, autonomy)     # it read the web: what was switched off before is asked again
+                if PORTABLE and not _held:
                     # Control Panel > Ask First: the person switched off asking for this kind (nd_asks)
                     try:
                         import nd_asks
@@ -15459,7 +15479,7 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                     log(f"run_shell only reads - no approval needed: "
                         f"{str(c['arguments'].get('command', ''))[:80]}", "info")
                     continue        # a question needs no permission; a change does
-                if t in auto_ok:
+                if t in auto_ok and not _held:
                     # A hard-blocked command is never auto-approved, whatever the
                     # autonomy level says. Blacklisted means blacklisted.
                     if c["name"] == "run_shell" and \
@@ -15481,12 +15501,14 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                         bt, why = classify_shell(c["arguments"].get("command",""))
                         if bt == "black":
                             warn = f"HARD-BLOCKED: this {why}. Enable ADMIN MODE to allow it."
+                    if _held and not warn:
+                        warn = nd_outside.why(_outside)
                     needs.append({"tool": c["name"], "arg": str(detail)[:400],
                                   "tier": "red", "key": k, "warning": warn,
                                   "scope": "this exact command only"})
                 else:
                     needs.append({"tool": c["name"], "arg": (c.get("_arg") or _summ(c["arguments"])),
-                                  "tier": "yellow", "key": k, "warning": "",
+                                  "tier": "yellow", "key": k, "warning": nd_outside.why(_outside) if _held else "",
                                   "scope": "remembered for the rest of this chat"})
             if PORTABLE and needs:
                 # a switch in Control Panel > Ask First covers this request: the card says so (full
@@ -15760,6 +15782,10 @@ def process_ai_response_with_tools(model, messages, workspace=None, allow_all=Fa
                 _t_tool = _time.time()
                 agent_activity(req_id, "tool", c["name"], _activity_target(c["arguments"]))
                 r = _exec_one(c["name"], c["arguments"])
+                _was_aimed = _outside.get("aimed")
+                r = nd_outside.mark(c["name"], r, _outside)
+                if _outside.get("aimed") and not _was_aimed:
+                    log(f"A web page talks to the AI: \"{_outside['aimed']}\" - every change in this message is asked first", "warn")
                 _a = _summ(c["arguments"])
                 log(f"Tool {c['name']}: {_a if len(_a) < 118 else _a[:115] + '...'}", "info")
                 _bad = str(r).lstrip().startswith("[ERROR") or "VERIFY FAILED" in str(r)
