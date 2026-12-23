@@ -497,7 +497,7 @@ def tool(name, a, db_path):
                 what = str(a.get("what") or "overview").lower().strip()
                 if what == "overview":
                     o = overview(con)
-                    return (f"Next gigs: " + ("; ".join(f"{g['date']} {g.get('venue') or g.get('title') or 'TBA'} [{g['status']}]"
+                    return (f"Next gigs: " + ("; ".join(f"{g['date']} {g.get('venue') or g.get('title') or 'TBA'} [{g['status']}]{', pays ' + format(g['fee'], 'g') if g.get('fee') else ', no fee yet'}"
                                                          for g in o["upcoming"]) or "none") +
                             f"\nDue this week: " + ("; ".join(f"{x['text']} ({x.get('due') or 'no date'})" for x in o["due"]) or "nothing") +
                             f"\n{o['year']}: income {o['income']} (merch {o['merch_income']}), expenses {o['expenses']}, net {o['net']}" +
@@ -549,6 +549,13 @@ def tool(name, a, db_path):
                         have = ", ".join(f"#{x[0]} {x[1]}" for x in con.execute(f"SELECT id, {REQUIRED[table]} FROM {table} WHERE deleted = 0 LIMIT 20"))
                         raise BandError(f"there is no {word} {v!r}. Nothing was saved. The {table} are: {have or 'none yet'}. Use one of these, or add the {word} first")
                     row[k] = hit[0]
+                if t in ("gigs", "gig") and not row.get("id") and row.get("venue_id") and row.get("date"):
+                    # "Blue Room is confirmed for 1 February" became a second gig beside the one on hold (2026-12-23)
+                    g = con.execute("SELECT * FROM gigs WHERE deleted = 0 AND date = ? AND venue_id = ? AND COALESCE(status, '') != 'cancelled'",
+                                    (str(row["date"]), row["venue_id"])).fetchone()
+                    if g and not (row.get("set_time") and g["set_time"] and str(row["set_time"]) != str(g["set_time"])):
+                        raise BandError(f"that gig is there already: {_line('gigs', dict(g), con)}. Nothing was saved. To change it, send only what changes with "
+                                        f"id={g['id']}. A second show on the same day needs its own set_time")
                 daily_backup(con, db_path)
                 r = save(con, t, row)
                 return ("Changed " if a.get("id") else "Added ") + _line(_table(t), r, con)

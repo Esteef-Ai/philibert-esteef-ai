@@ -127,6 +127,7 @@ class Turn:
         self.web = {}                            # nd_outside
         self.native = True
         self.memory = ""
+        self.held_back = []                      # the tools, while a plain question is answered without them
         self.stop = ""                           # a plain sentence that ends the message
 
     # --- status for the page
@@ -172,6 +173,8 @@ class Turn:
             import nd_own_names
             self.own_names = nd_own_names.found(nd._CONFIG_DIR, " ".join(self.before[-1:] + [self.said]),
                                                 vault=getattr(nd.obs(), "vault", None))
+            near = None if self.own_names else nd_own_names.touches(nd._CONFIG_DIR, self.said)
+            self.own_names = self.own_names or ([near] if near else [])
         except Exception as e:
             nd.log(f"Own names not checked: {e}", "warn")
             self.own_names = []
@@ -186,6 +189,7 @@ class Turn:
             return [], names - {"list_dir", "search_files", "read_file", "write_file", "edit_file"}
         if not nd.wants_tools(self.said, self.before):
             nd.log("A plain question - answered without the tool list, so the model thinks it through", "info")
+            self.held_back = tools
             return [], names
         return tools, names
 
@@ -204,7 +208,7 @@ class Turn:
         except Exception as e:
             nd.log(f"App guides skipped: {e}", "warn")
         out += ("\n\nWHAT THIS CHAT CANNOT DO: see the screen, click or type on it, run commands, install or uninstall programs, change the volume or "
-                "the computer's settings, delete or move files, post on the Group Board, print, send texts, emails or messages (a reminder is not a message), change a recipe that is already in Yes Chef!, "
+                "the computer's settings, delete, rename or move files (taking a line out of a file is fine: edit_file), post on the Group Board, print, send texts, emails or messages (a reminder is not a message), change a recipe that is already in Yes Chef!, "
                 "change Philibert itself" + ("" if "generate_image" in self.names else ", or make pictures (Image Generation isn't set up on this computer)")
                 + ". Asked for one of these, say so plainly in a sentence or two and offer what you can do instead. Never write a script or a file to get "
                 "around it.")
@@ -219,8 +223,7 @@ class Turn:
         if self.own_names:
             out += ("\n\nIN THEIR OWN RECORDS, named in this message: " + "; ".join(f"\"{n}\" is {w} - look with {t}" for n, w, t in self.own_names) + ".")
         import nd_phil_facts
-        if nd_phil_facts.asks_to_print(self.said):
-            out += nd_phil_facts.PRINT_NOTE
+        out += nd_phil_facts.cannot_note(self.said, self.own_names)
         project = nd.project_instructions_for(self.workspace)
         if project:
             out += f"\n\nPROJECT \"{project[0]}\" - their standing instructions for it:\n{project[1]}"
@@ -374,7 +377,13 @@ class Turn:
             if name == "notes_save" and nd_phil_facts.is_a_file(a, self.said) and "write_file" in self.names:
                 return ("[REFUSED] They asked for a file on the computer, not a note, so nothing was saved. Use write_file with the full path "
                         "(edit_file for a file that is already there).")
-            if nd_phil_facts.only_asks(self.said):
+            same = name == "recipe_save" and nd_phil_facts.alters_recipe(self.said, self.own_names)
+            if same:
+                return (f"[REFUSED] They want \"{same}\" changed, and a saved recipe can't be changed from this chat, so nothing was saved. Tell them so plainly, and "
+                        "that they can change it in Yes Chef!. You may offer to save a separate copy with the change.")
+            if nd_phil_facts.asks_to_send(self.said):
+                return "[REFUSED] They asked for a message to be sent, not for anything to be saved, so nothing was saved. Say plainly that you can't send it."
+            if nd_phil_facts.only_asks(self.said) or name == "recipe_save" and nd_phil_facts.only_wants_to_know(self.said):
                 nd.log(f"{name} refused: they only asked a question", "warn")
                 return "[REFUSED] They only asked a question, so nothing was saved or changed. Answer it from what you found. You may offer to save something."
         try:
@@ -440,7 +449,8 @@ class Turn:
                 return no
             import nd_phil_facts
             a = {k: nd_phil_facts.their_path(v, self.said) if k in ("path", "root") else v for k, v in a.items()}
-            return "[FILE] " + (nd.fs_list_dir(a.get("path", "")) if name == "list_dir" else nd.fs_search_files(a.get("root", ""), a.get("pattern", "")))
+            return "[FILE] " + (nd.fs_list_dir(a.get("path", "")) + "\n(Names only: what is written inside the files is not shown. search_files looks inside them.)"
+                                if name == "list_dir" else nd.fs_search_files(a.get("root", ""), a.get("pattern", "")))
         if name == "read_file":
             return "[FILE] " + nd.fs_read_file(self.path(a.get("path")), a.get("offset", 0), a.get("limit"))
         if name == "ask_user":
@@ -529,6 +539,9 @@ class Turn:
             if c["name"] in ("band_save", "recipe_save"):
                 a, _ = nd.unpack_kv_args(c["arguments"])
                 c["arguments"], c["left_out"] = nd_phil_facts.unsaid(c["name"], a, self.heard())
+                c["arguments"], there = nd_phil_facts.named_venue(c["name"], c["arguments"], [n for n, w, _ in self.own_names if w == "a venue"], self.said)
+                if there:
+                    nd.log(f"band_save: the venue they named is {there}, not the number he gave", "warn")
                 c["arguments"], moved = nd_phil_facts.next_year(c["name"], c["arguments"], self.said)
                 if moved:
                     nd.log(f"band_save: {moved}", "warn")
@@ -674,6 +687,24 @@ class Turn:
             nd.log(f"Reply claims it can use {lacks}, which this chat doesn't have - said so instead", "warn")
             return F.cant(lacks)
         import nd_phil_facts
+        if self.held_back and nd_phil_facts.needed_tools(text, self.said):
+            nd.log("Not a plain question after all - asked again with the tools", "warn")
+            self.tools, self.held_back = self.held_back, []
+            self.convo[0] = {"role": "system", "content": self.system() + ("" if self.native else self.text_tools())}
+            return None
+        # A record of theirs is named and he answered without opening it: "it isn't in my notes", "let me look", a made-up figure.
+        # Asked again, the 8B said "let me look" twice and then invented a baking time (2026-12-22). So it is opened for him, once.
+        # Next it answered "the chilli feeds 4 people" without looking, and happened to be right (2026-12-23): now it is always opened.
+        if self.tools and self.own_names and not self.calls and not nd_phil_facts.cannot_note(self.said, self.own_names):
+            import nd_own_names
+            # a note's title is a weaker sign than a recipe or a person: that one only when his answer shows he should have looked
+            unsure = nd_phil_facts.denies_having(text) or nd_phil_facts.offers_to_look(text, False) or nd.announces_unfinished_work(text)
+            look = [{"name": t, "arguments": nd_own_names.look(n, w)} for n, w, t in self.own_names[:2] if t in self.names and (unsure or w != "a note")]
+            if look:
+                nd.log("Answered without opening the record they named - opened it for him", "warn")
+                self.convo.append({"role": "user", "content": "Look in their own records first. Then answer from what comes back, or do what they asked with the tool for it."})
+                self.do(look)
+                return None
         # "Done: Blue Room (played). Coming up: ..." after looking, to a question: a list, not a claim (quiz 2026-12-22)
         answer = bool(self.calls) and nd_phil_facts.only_asks(self.said)
         if not answer and not any(c["tool"] in nd.PHIL_DOING_TOOLS for c in self.calls):
@@ -689,26 +720,22 @@ class Turn:
                 if "computer_info" in self.names and self.tools and self.back("a size nobody looked up", F.figure_nudge(re.sub(r"\d", "#", size))):
                     return None
                 return F.NOT_LOOKED
+        if self.tools and not self.calls and "web_search" in self.names and nd_phil_facts.says_no_web(text) and self.back("said it can't use the web", nd_phil_facts.WEB_NUDGE):
+            return None
         if self.tools:
             import nd_phil_facts as facts
             # a record of theirs is named: a figure from some other note ("100 g sugar" of the banana bread) proves nothing
             known = NL.join(str(m.get("content") or "") for m in self.messages if isinstance(m, dict)) if self.own_names else self.heard()
             guess = "" if self.calls else facts.own_figure(text, " ".join(self.before[-1:] + [self.said]), known)
             offer = facts.offers_to_look(text, bool(self.calls))
-            # A record of theirs is named and he answered without opening it: "it isn't in my notes", "let me look", a made-up figure.
-            # Asked again, the 8B said "let me look" twice and then invented a baking time (2026-12-22). So it is opened for him, once.
-            if self.own_names and not self.calls and (guess or offer or facts.denies_having(text) or nd.announces_unfinished_work(text)):
-                import nd_own_names
-                look = [{"name": t, "arguments": nd_own_names.look(n, w)} for n, w, t in self.own_names[:2] if t in self.names]
-                if look:
-                    nd.log("Answered without opening the record they named - opened it for him", "warn")
-                    self.convo.append({"role": "user", "content": "Look in their own records first, then answer from what comes back."})
-                    self.do(look)
-                    return None
             if guess:                                        # its own words stay out of the chat, or they would count as said
                 return None if self.back("a figure of theirs nobody looked up", facts.own_nudge(facts.without_figures(guess))) else facts.NO_FIGURE
             if offer and self.back("asked leave to look" + (" again" if self.calls else ""), facts.offer_nudge(offer)):
                 return None
+        asked = [r for r in self.results if r["tool"] == "remind_save"]
+        if asked and "[NEEDS A TIME]" in asked[-1]["result"] and "?" not in text and self.back("a reminder that isn't saved", "The reminder is NOT saved. Call remind_save "
+                "with the day and the time, or 'morning' if they gave none, or ask them what time."):
+            return None
         if self.tools and nd.announces_unfinished_work(text):
             if self.back("only said what it would do", "You said what you were going to do, but did not do it. Call the tool now, or give them the answer."):
                 return None
@@ -717,8 +744,9 @@ class Turn:
             self.tools = []                                  # nothing to look up after all: then in its own words, without the tools
             if self.back("still only said what it would do", "There is nothing to look up for this. Answer them now, from what you know, in plain words."):
                 return None
-        if nd_phil_facts.asks_to_print(self.said) and not nd_phil_facts.says_no_print(text):
-            text = nd_phil_facts.CANT_PRINT + NL + NL + text
+        cant = nd_phil_facts.missing_cant(self.said, text)
+        if cant:
+            text = cant + NL + NL + text
         wrong = nd.claims_refused_work(text, self.denied, nothing_succeeded=not self.did()) if self.denied else []
         if wrong:
             text = text.rstrip() + nd.refused_work_note(wrong)

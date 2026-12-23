@@ -1068,7 +1068,8 @@ def add(args, data_dir):
     """recipe_save: one new recipe. Never touches one that is there; the page picks it up by itself (rev)."""
     name = " ".join(str(args.get("name") or "").split())[:120]
     if not name:
-        return "[ERROR] The recipe needs a name. Ask them."
+        return ("[ERROR] Nothing was saved yet: \"name\" is missing. If they said what it is called, call recipe_save again with the name and the same "
+                "ingredients and steps. If not, the recipe needs a name: ask them what to call it.")
     rows = lambda v: [x if isinstance(x, dict) else {"name": str(x), "title": str(x)} for x in (v if isinstance(v, list) else []) if x][:80]   # noqa: E731
     things = []
     for n, i in enumerate(rows(args.get("ingredients"))):

@@ -172,6 +172,7 @@ def protected_path(raw):
 # thinking on); with no tools it thinks it through and answers 8, 3/3.
 _TOOL_WORDS = re.compile(
     r"\b(drives?|disk|folders?|files?|computer|pc|laptop|ram|memory|cpu|gpu|graphics|storage|space|usb|"
+    r"processor|motherboard|this (?:thing|machine)|amazon|ebay|"
     r"windows|mac|battery|install\w*|open|launch|run|program|apps?|screen|desktop|download\w*|"
     r"notes?|vault|write (it )?down|remember|journal|save|saved|export|document|spreadsheet|csv|"
     r"gigs?|shows?|tours?|venues?|setlists?|merch|booking|booked|fees?|bills?|suppliers?|invoices?|"
@@ -182,10 +183,13 @@ _TOOL_WORDS = re.compile(
     r"class(es)?|students?|teach\w*|lessons?|worksheets?|attendance|recipes?|ingredients?|"
     r"search|look up|google|news|today|tonight|tomorrow|yesterday|latest|current|price|weather|"
     r"website|link|url|online|internet|picture|image|draw|photo|poster|cover art|logo|generate|"
+    # "what room am i in for spanish", "what temp do i bake it at" (fresh questions, 2026-12-23)
+    r"(?:what|which) \w+ (?:am|do|did) i|(?:when|where|who) (?:am|did) i|"
     r"my|mine|our|we|us)\b|https?://|[a-z]:[\\/]|\.\w{2,4}\b", re.I)
 # asked to DO something: "Add a new song called Paper Boats." got no tools, and "Added!" for an answer (2026-12-21)
 _DO_FIRST = re.compile(r"^\W*(?:(?:please|can you|could you|now|and|then|ok(?:ay)?|hey phil|phil)[, ]+)*"
-                       r"(?:add|mark|cancel|delete|remove|rename|update|move|put|book|record|log|change|edit|text|email|message|print|send)\s+(?!\d)", re.I)
+                       r"(?:add|mark|cancel|delete|remove|rename|update|move|put|book|record|log|change|edit|text|email|message|print|send|"
+                       r"push|shift|bump|reschedule|cross|tick|take|stick|jot|done with)\s+(?!\d)", re.I)
 
 
 def wants_tools(text, history=None):
@@ -198,7 +202,7 @@ def wants_tools(text, history=None):
         return False
     try:                            # "How many people does The Anchor hold?" - a venue of theirs, not general knowledge
         import nd_own_names
-        return bool(nd_own_names.found(_CONFIG_DIR, probe, vault=getattr(obs(), "vault", None)))
+        return bool(nd_own_names.touches(_CONFIG_DIR, probe) or nd_own_names.found(_CONFIG_DIR, probe, vault=getattr(obs(), "vault", None)))
     except Exception as e:
         log(f"Own names not checked: {type(e).__name__}: {e}", "warn")
         return False
@@ -3577,6 +3581,11 @@ def fs_read_file(path, offset=0, limit=None):
     except Exception as e:
         return f"[Read error: {e}]"
 
+def _size_words(n):
+    """A 50-byte file was shown as "(0KB)" and called empty (2026-12-23)."""
+    return " (empty)" if not n else f" ({n} bytes)" if n < 1024 else f" ({n // 1024}KB)"
+
+
 def fs_list_dir(path):
     """List directory contents. Handles Windows paths with special chars."""
     why = path_problem(path, want="dir")
@@ -3597,7 +3606,7 @@ def fs_list_dir(path):
         for item in sorted(p.iterdir()):
             kind = "DIR" if item.is_dir() else "FILE"
             try:
-                size = "" if item.is_dir() else f" ({item.stat().st_size//1024}KB)"
+                size = "" if item.is_dir() else _size_words(item.stat().st_size)
             except:
                 size = ""
             items.append(f"[{kind}] {item.name}{size}")

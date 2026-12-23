@@ -93,9 +93,10 @@ def cant(name):
 # about a reply when no tool has run for this message, so any "I've saved / it's open" in it is untrue.
 _DID = re.compile(r"\b(?:I've|I have|I've just|I just|I)\s+(?:now\s+|also\s+|successfully\s+)?(?:opened|saved|added|"
                   r"created|written|wrote|deleted|removed|moved|renamed|installed|posted|sent|scheduled|booked|"
-                  r"updated|changed|set up|put)\b", re.I)
+                  r"updated|changed|set up|put|crossed|ticked|marked)\b", re.I)
 _BEEN = re.compile(r"\b(?:has|have) (?:now )?been (?:successfully )?(?:opened|saved|added|created|written|deleted|"
-                   r"removed|moved|renamed|installed|posted|sent|scheduled|booked|updated|changed)\b", re.I)
+                   r"removed|moved|renamed|installed|posted|sent|scheduled|booked|updated|changed|crossed off|ticked off|marked)\b|"
+                   r"\b(?:is|are) now (?:crossed off|ticked off|marked (?:as )?done)\b", re.I)
 _DONE = re.compile(r"^\s*(?:(?:Done|All done|All set)\b[\s!.,:-]"
                    r"|(?:Added|Saved|Created|Deleted|Removed|Moved|Renamed|Updated|Cancelled|Canceled|Marked|Booked)\s+(?!in\b|on\b|by\b|at\b))", re.I)
 _THING = (r"(?:note|notes|file|folder|list|gig|reminder|venue|contact|song|setlist|bill|app|program|"
@@ -110,7 +111,8 @@ _DID_STRICT = re.compile(r"\b(?:I've|I have|I've just|I just)\s+(?:now\s+|also\s
                          r"|\bI (?:now )?(?:opened|saved|added|created|wrote|deleted|removed|moved|renamed|installed|"
                          r"posted|sent|put)\b", re.I)
 _BEEN_STRICT = re.compile(r"\b(?:has|have) (?:now |just )?been (?:successfully )?(?:saved|added|created|written|"
-                          r"deleted|removed|moved|renamed|installed|posted|sent)\b(?! (?:before|already|since|last|on \w+day))",
+                          r"deleted|removed|moved|renamed|installed|posted|sent|crossed off|ticked off)\b(?! (?:before|already|since|last|on \w+day))"
+                          r"|\b(?:is|are) now (?:crossed off|ticked off|marked (?:as )?done)\b",
                           re.I)
 
 

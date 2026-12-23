@@ -192,6 +192,99 @@ def says_no_print(text):
     return bool(_NO_PRINT.search(str(text or "").replace("\u2019", "'")))
 
 
+# "email the anchor and ask what time load in is", "text Priya that I'm late"; not "write a text to our drummer" or "text to speech"
+_SEND = re.compile(r"^\W*(?:(?:please|can you|could you|would you|will you|just|hey|ok|okay|phil)[, ]+)*"
+                   r"(?:(?:e-?mail|text|message|whatsapp|dm)\s+(?!to\b|is\b|was\b|about\b|me\b)\w|send\s+(?!me\b)(?:[\w']+\s+){0,4}(?:an?\s+)?(?:e-?mail|text|message)\b)", re.I)
+_NO_SEND = re.compile(r"\b(?:can't|cannot|can not|not able to|unable to|don't have (?:a|any) way to|no way to)\b[^.!?\n]{0,60}\b(?:send|e-?mail|text|message|contact|reach)", re.I)
+CANT_SEND = "I can't send emails or messages from here - you'd need to send it yourself."
+
+
+SEND_NOTE = ("\n\nThey asked you to SEND an email or a message, and you cannot send anything. Say that in your first sentence, then offer the words for them to "
+             "send themselves. Save nothing.")
+CHANGE_NOTE = ("\n\nThey want the saved recipe \"{name}\" CHANGED, and you cannot change a saved recipe. Say that in your first sentence, and that they can change it in "
+               "Yes Chef!. Save nothing; you may offer to save a separate copy with the change.")
+
+
+def asks_to_send(said):
+    return bool(_SEND.search(str(said or "").replace("\u2019", "'").strip()))
+
+
+def cannot_note(said, named):
+    """What the prompt adds when they ask for something this chat can't do and he tends to miss."""
+    recipe = alters_recipe(said, named)
+    return PRINT_NOTE if asks_to_print(said) else SEND_NOTE if asks_to_send(said) else CHANGE_NOTE.format(name=recipe) if recipe else ""
+
+
+# "I can't check live prices or access the internet" - with web_search in his hands (8B, 2026-12-23)
+_NO_WEB = re.compile(r"\b(?:can't|cannot|can not|unable to|not able to|don't have)\b[^.!?\n]{0,60}\b(?:real-time|live|internet|online|the web|current(?:ly)? (?:price|cost)s?|browse)\b", re.I)
+WEB_NUDGE = "You do have the web: call web_search for this now, then answer from what it finds."
+
+
+def says_no_web(text):
+    return bool(_NO_WEB.search(str(text or "").replace("\u2019", "'")))
+
+
+def missing_cant(said, text):
+    """The plain "I can't" that belongs in front of this reply, or ""."""
+    if asks_to_print(said) and not says_no_print(text):
+        return CANT_PRINT
+    if asks_to_send(said) and not _NO_SEND.search(str(text or "").replace("\u2019", "'")):
+        return CANT_SEND
+    return ""
+
+
+_NOT_THERE = re.compile(r"\b(?:isn't|aren't|not|no|nothing|don't|doesn't|can't|cannot|couldn't|haven't|hasn't)\b[^.!?\n]{0,110}"
+                        r"\b(?:my notes|your notes|these notes|notes i|memory|vault|records?|on file|your recipes|reminders?|any of (?:my|the|your)|real-time|live|current(?:ly)?|"
+                        r"from here|vault|stored|look (?:it|that) up|check)\b", re.I)
+
+
+_SAY_NOTHING = re.compile(r"\b(?:memory|notes?|vault)\b[^.!?\n]{0,30}\b(?:don't|doesn't|do not|does not|didn't)\s+(?:include|mention|have|contain|say|show|list)\b", re.I)
+
+
+def needed_tools(text, said):
+    """He was given no tools for this message, and the reply shows he needed them: it says something isn't in his notes, or that he can't
+    check; or it is only the question's own words again, a search with nowhere to go ("sourdough flour")."""
+    text = str(text or "").replace("\u2019", "'")
+    if denies_having(text) or _NOT_THERE.search(text) or _SAY_NOTHING.search(text):
+        return True
+    # a real answer is a sentence, or has a word or a number of its own: "A quarter cup is 4 tablespoons.", "Canberra"
+    if re.search(r"[.!?]\W*$|\b(?:is|are|was|were)\b", text) or set(re.findall(r"\d+", text)) - set(re.findall(r"\d+", str(said or ""))):
+        return False
+    w = [x for x in re.findall(r"[a-z]+", text.lower())]
+    asked = re.findall(r"[a-z]+", str(said or "").lower())
+    if not w or len(w) > 6 or len(asked) < 4 or "\n" in text.strip():
+        return False
+    same = sum(any(a == x or len(a) > 3 and (a.startswith(x) or x.startswith(a)) for a in asked) for x in w)
+    return same == len(w) or same >= 2 and same >= len(w) - 1
+
+
+_ALTER = re.compile(r"\b(?:change|update|swap|replace|reduce|increase|lower|raise|cut|adjust|edit|fix|correct|make it)\b", re.I)
+_ANOTHER = re.compile(r"\b(?:new|copy|version|another|separate|save (?:it|this|that) as|variation|duplicate)\b", re.I)
+
+
+def alters_recipe(said, named):
+    """The saved recipe they want changed, by name, or "": it was saved again under a second name, and called changed (2026-12-23)."""
+    if not _ALTER.search(str(said or "")) or _ANOTHER.search(str(said or "")):
+        return ""
+    return next((n for n, what, _ in named or [] if what == "a recipe"), "")
+
+
+def named_venue(name, args, venues, said):
+    """-> (args, the venue put right or ""). "Add a gig at The Anchor" was saved with venue_id 1, the Blue Room, and called done (2026-12-23).
+    When the message names one venue of theirs, a bare number gives way to that name: Band Manager looks the name up itself."""
+    f = args.get("fields") if isinstance(args, dict) else None
+    here = [v for v in dict.fromkeys(venues or []) if v.lower() in str(said or "").lower()]
+    if name != "band_save" or not isinstance(f, dict) or len(here) != 1 or not str(f.get("venue_id") or "").strip().lstrip("#").isdigit():
+        return args, ""
+    return dict(args, fields=dict(f, venue_id=here[0])), here[0]
+
+
+def only_wants_to_know(said):
+    """"I'm doubling the chilli tonight. How much of everything do I need?" - a second chilli was saved as well (2026-12-23)."""
+    said = str(said or "").strip()
+    return said.endswith("?") and not _DOES.search(said)
+
+
 _ADDS = re.compile(r"\b(?:add|append|put|include|insert)\b", re.I)
 _SWAPS = re.compile(r"\b(?:replac\w+|chang\w+|swap\w*|instead|remov\w+|delet\w+|edit|fix|rewrite|updat\w+|correct|renam\w+|cross|tick|take|turn)\b", re.I)
 

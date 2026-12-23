@@ -82,6 +82,8 @@ def look(name, what):
     """The arguments that open this record with its tool."""
     if what == "a note":
         return {"what": "read", "note": name}
+    if what == "a reminder":
+        return {"what": "all"}
     kind = {"a venue": "venues", "a contact": "contacts", "a song": "songs", "a tour": "tours", "a setlist": "setlists", "a gig": "gigs",
             "a class": "classes", "a student": "students"}.get(what, "read")
     return {"what": kind, "query": name}
@@ -106,6 +108,34 @@ def _named(name, text, low):
     return len(w[0]) > 3 and w[0][:1].isupper() and bool(re.search(rf"(?<=[\w,;:'\"] ){re.escape(w[0])}\b", text))
 
 
+# words of a record's name that say nothing about whose it is: "how do I bake a cake?" is not about Aunt Rosa's
+_PLAIN = _SMALL | set("cake cakes bread soup sauce salad stew pasta pizza chicken beef fish rice dough best easy quick simple basic homemade classic weeknight style "
+                      "recipe class room club hall house theatre theater cafe street city band music tour spring summer autumn fall winter "
+                      "this that them they what when some more about after before tomorrow today call back check".split())
+
+
+def touches(data_dir, text):
+    """Looser than found(): one telling word of a record is enough - "marcus's number", "half the sourdough", "rosa's cake", "the dentist
+    thing". -> (name, what it is, the tool that has it) or None. It gives him his tools: without them he can only say it isn't in his notes, which is what he
+    did to 9 of 49 fresh questions, on every model (quiz fresh-1, 2026-12-23)."""
+    base = lambda w: re.sub(r"(?:'s|')$", "", w.lower())   # noqa: E731
+    said = {base(w) for w in _words(str(text or "")[:2000])}
+    said |= {w[:-1] for w in said if len(w) > 4 and w.endswith("s")}
+    if re.search(r"\btranslat|\bhow (?:do|would|can) (?:you|i|we) say\b", str(text or ""), re.I):
+        said -= {base(w) for n, what, _ in names(data_dir) if what == "a class" for w in _words(n)}      # "how do you say it in Spanish" is not about Spanish 1
+    rows = [(n, what, tool, _words(n)) for n, what, tool in names(data_dir) if what in ("a recipe", "a contact", "a venue", "a tour", "a class", "a student")]
+    try:                                                    # a reminder's words, but not its first: "Water the plants" is not about water
+        kept = json.loads((Path(data_dir) / "reminders.json").read_text(encoding="utf-8")).get("items") or []
+        rows += [(str(r.get("text")), "a reminder", "remind_info", _words(r.get("text"))[1:]) for r in kept if isinstance(r, dict) and not r.get("done")]
+    except (OSError, ValueError, AttributeError):
+        pass
+    for name, what, tool, row in rows:
+        for w in map(base, row):
+            if len(w) > 3 and not w.isdigit() and w not in _PLAIN and (w in said or w.endswith("s") and w[:-1] in said):
+                return name, what, tool
+    return None
+
+
 _FILLER = _SMALL | set("note notes list lists page about ideas things stuff".split())
 
 
@@ -118,6 +148,9 @@ def _note_named(title, low):
     said = f" {' '.join(low)} "
     theirs = bool({"my", "our", "we", "i", "us"} & set(low))
     if not w or not main:
+        return False
+    import nd_open                                          # a note called "Yes Chef": "find my recipe in Yes Chef" means the app
+    if {x.lower().strip("!") for x in (title, " ".join(_words(title)))} & {re.sub(r"[^\w ]", "", str(a)).lower() for a in nd_open.NAMES.values()}:
         return False
     if len(w) > 1 and f" {' '.join(w)} " in said:
         return True
