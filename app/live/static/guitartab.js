@@ -955,13 +955,13 @@
   });
 
   /* ================= the Audio File Splitter ================= */
-  // A long file (an audiobook) cut into parts without re-encoding: Browse reads it where it is and
+  // A long file (an audiobook) cut into parts, saved as MP3 or another format: Browse reads it where it is and
   // puts the parts beside it; a dropped file is copied to Philibert first (the browser can't say where
   // it lives), so its parts go to Downloads unless another folder is chosen. The original is only read.
   function openSplit() {
     flushSave(); stop(); closePop();
     st.cur = null; st.item = null; st.tab = null; st.mode = "split";
-    if (!st.split) st.split = { file: null, by: "max", parts: 4, minutes: 60, folder: "", preview: null, job: null, busy: "", track: 1, nextAt: "" };
+    if (!st.split) st.split = { file: null, by: "max", parts: 4, minutes: 60, folder: "", preview: null, job: null, busy: "", track: 1, nextAt: "", format: "mp3" };
     history.replaceState(null, "", "#split");
     drawNav(); drawSplit();
   }
@@ -971,7 +971,7 @@
   function drawSplit() {
     var S = st.split, f = S.file, j = S.job, v = $("view"), pv = S.preview;
     var h = '<h1>Audio File Splitter</h1><p class="lead">Cut a long audiobook or podcast into smaller files, so they are easier to queue up '
-      + "on a playlist and to keep your place in. The parts are exact copies of the audio - nothing is re-encoded - and they keep the "
+      + "on a playlist and to keep your place in. The parts are saved as MP3 unless you choose another format, and they keep the "
       + "book's tags and cover. Your original file is never changed.</p>";
     if (j && j.state === "running") {
       h += '<div class="card"><h2>Splitting ' + esc(j.name || "") + '</h2><div class="go"><div class="bar"><i style="width:' + Math.round((j.progress || 0) * 100)
@@ -1000,6 +1000,8 @@
           ? '<label class="f2">Parts<input type="number" id="spParts" min="2" max="500" value="' + S.parts + '"><span class="hint">each about ' + clockS(f.duration / Math.max(1, S.parts)) + "</span></label>"
           : '<label class="f2">Minutes per part, at most<input type="number" id="spMin" min="1" max="1440" value="' + S.minutes + '">'
             + '<span class="hint"><a href="#" data-m="30">30 min</a> · <a href="#" data-m="60">1 h</a> · <a href="#" data-m="120">2 h</a> · <a href="#" data-m="180">3 h</a></span></label>')
+        + '<label class="f2">Save as<select id="spFormat">' + [["mp3", "MP3 (plays on everything)"], ["m4a", "M4A"], ["flac", "FLAC (nothing lost)"], ["wav", "WAV (huge)"], ["same", "Same as the original (fastest)"]].map(function (o) {
+            return '<option value="' + o[0] + '"' + (S.format === o[0] ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select></label>"
         + '<label class="f2">First track number<input type="number" id="spTrack" min="1" max="9999" value="' + S.track + '">'
         + '<span class="hint">' + (S.track > 1 ? "carries on from the last file you split" : "for the next file of the same book, carry on from its last track") + "</span></label>"
         + '</div><p class="note" style="margin-top:12px">The parts are all the same length' + (S.by === "max" ? ": as few as fit under that limit" : "")
@@ -1021,6 +1023,7 @@
     if ($("spAgain")) $("spAgain").onclick = function () { S.file = null; S.preview = null; S.job = null; drawSplit(); };
     if ($("spShow")) $("spShow").onclick = function () { api("split_show", { folder: j.folder }).then(function (r) { if (!r.ok) toast(r.msg); }); };
     if ($("spBy")) $("spBy").onchange = function () { S.by = this.value; splitPreview(); };
+    if ($("spFormat")) $("spFormat").onchange = function () { S.format = this.value; splitPreview(); };
     if ($("spParts")) $("spParts").oninput = function () { S.parts = Math.max(2, Math.min(500, parseInt(this.value, 10) || 2)); splitPreview(true); };
     if ($("spMin")) $("spMin").oninput = function () { S.minutes = Math.max(1, parseFloat(this.value) || 1); splitPreview(true); };
     v.querySelectorAll("a[data-m]").forEach(function (a) { a.onclick = function (e) { e.preventDefault(); S.minutes = +a.dataset.m; splitPreview(); }; });
@@ -1033,7 +1036,7 @@
   }
   function cutArgs() {
     var S = st.split;
-    return { path: S.file.path, out_dir: S.folder || "", first_track: S.track, parts: S.by === "parts" ? S.parts : null, max_minutes: S.by === "max" ? S.minutes : null };
+    return { path: S.file.path, out_dir: S.folder || "", first_track: S.track, format: S.format, parts: S.by === "parts" ? S.parts : null, max_minutes: S.by === "max" ? S.minutes : null };
   }
   function splitPreview(typing) {
     var S = st.split;

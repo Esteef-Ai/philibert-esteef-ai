@@ -1,9 +1,9 @@
 """Audio File Splitter (in TabCrafter): one long recording - an audiobook, a podcast - cut into
 parts that are easier to queue up and keep track of on a playlist.
 
-The parts are copies of the original's own audio, cut without re-encoding (PyAV, which Philibert's
-Python already has): no quality is lost and an hour takes seconds. The original file is only ever
-read. Parts are named <name>_1, _2, ... (_01 when there are ten or more, so they sort in order),
+The parts are saved as MP3 (the default), M4A, FLAC or WAV, or as copies of the original's own audio,
+cut without re-encoding, which loses nothing and takes seconds an hour (all with PyAV, which Philibert's
+Python already has). The original file is only ever read. Parts are named <name>_1, _2, ... (_01 when there are ten or more, so they sort in order),
 with the original's tags and cover, the title + " - Part N" and a track number. Track numbers start
 at 1 or carry on from a number given (first_track), so a book that comes as several long files
 (MISTBORN0301, 0302, 0303) numbers 1-7, 8-14, 15-21 and a player that sorts by track plays it in order.
@@ -23,9 +23,14 @@ import sys
 import threading
 import time
 import uuid
+from fractions import Fraction
 from pathlib import Path
 
 AUDIO = {".mp3", ".m4b", ".m4a", ".mp4", ".aac", ".flac", ".ogg", ".opus", ".oga", ".wav", ".wma", ".mka"}
+FORMATS = {"mp3": (".mp3", "libmp3lame", "mp3"), "m4a": (".m4a", "aac", "ipod"), "flac": (".flac", "flac", "flac"),
+           "wav": (".wav", "pcm_s16le", "wav"), "same": ("", "", "")}    # suffix, encoder, container
+MP3_RATES = {8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000}
+KBPS = 128                           # for mp3 and m4a
 MIN_PART = 60.0                      # seconds: no part shorter than a minute
 MAX_PARTS = 500
 CHUNK = 8 * 2**20                    # largest piece of a dropped file per request
@@ -89,10 +94,16 @@ def plan(duration, parts=None, max_minutes=None):
     return [(i * step, duration if i == n - 1 else (i + 1) * step) for i in range(n)]
 
 
-def part_names(src, n, out_dir):
+def out_format(body):
+    f = str(body.get("format") or "mp3")
+    return f if f in FORMATS else "mp3"
+
+
+def part_names(src, n, out_dir, fmt="same"):
     src = Path(src)
+    ext = FORMATS[fmt][0] or src.suffix
     width = len(str(n)) if n >= 10 else 1
-    return [Path(out_dir) / f"{src.stem}_{str(i + 1).zfill(width)}{src.suffix}" for i in range(n)]
+    return [Path(out_dir) / f"{src.stem}_{str(i + 1).zfill(width)}{ext}" for i in range(n)]
 
 
 def first_track(body):
@@ -181,6 +192,113 @@ def split(src, cuts, outs, progress=lambda frac, i: None, first=1):
     return [str(o) for o in outs[:i + 1]]
 
 
+def convert(src, cuts, outs, fmt="mp3", progress=lambda frac, i: None, first=1):
+    """Like split(), but the parts are encoded as one of FORMATS. Cut to the sample."""
+    av = _av()
+    src, total = Path(src), len(outs)
+    _, codec, container = FORMATS[fmt]
+    with av.open(str(src)) as inp:
+        a = inp.streams.audio[0]
+        pic = None
+        if fmt != "wav":
+            for s in inp.streams:                             # the cover: one picture, stored as a packet
+                if s.type == "video" and s.disposition & av.stream.Disposition.attached_pic:
+                    data = next((bytes(pk) for pk in inp.demux(s) if pk.size), None)
+                    pic = (s, data) if data else None
+                    inp.seek(0)
+                    break
+        md = {**a.metadata, **inp.metadata}
+        title = md.get("title") or md.get("TITLE") or src.stem
+        rate = a.codec_context.sample_rate
+        if fmt == "mp3" and rate not in MP3_RATES:
+            rate = 48000 if rate > 44100 else 44100
+        layout = "mono" if a.codec_context.channels == 1 else "stereo"
+        out = enc = None
+        i, left, done = -1, 0, 0
+        lengths = [round(e * rate) - round(s * rate) for s, e in cuts]
+
+        def open_part(k):
+            o = av.open(str(outs[k]) + ".partial", "w", format=container)
+            o.metadata.update({key: v for key, v in md.items() if key.lower() not in ("title", "track", "encoder", "duration")})
+            o.metadata["title"] = f"{title} - Part {k + 1}"
+            o.metadata["track"] = f"{k + 1}/{total}" if first == 1 else str(first + k)
+            st = o.add_stream(codec, rate=rate, layout=layout)
+            if fmt in ("mp3", "m4a"):
+                st.bit_rate = KBPS * 1000
+            vs = None
+            if pic:
+                try:
+                    vs = o.add_stream_from_template(pic[0])
+                    vs.disposition = av.stream.Disposition.attached_pic
+                except ValueError:                        # a format that can't hold this cover
+                    vs = None
+            o.start_encoding()
+            if vs is not None:
+                pp = av.Packet(pic[1])
+                pp.stream, pp.pts, pp.dts = vs, 0, 0
+                o.mux(pp)
+            return o, st
+
+        def close_part(k):
+            for pk in enc.encode(None):
+                out.mux(pk)
+            out.close()
+            Path(str(outs[k]) + ".partial").replace(outs[k])
+
+        i = 0
+        out, enc = open_part(0)
+        left, sent = lengths[0], 0
+        want = enc.codec_context.format.name
+        res = av.AudioResampler(format=want, layout=layout, rate=rate)
+        fifo = av.AudioFifo()
+        try:
+            def drain(last=False):
+                nonlocal i, out, enc, left, sent, done
+                size = enc.codec_context.frame_size or 4096
+                while fifo.samples:
+                    if left == 0 and i + 1 < total:
+                        close_part(i)
+                        i += 1
+                        progress(i / total, i)
+                        out, enc = open_part(i)
+                        left, sent = lengths[i], 0
+                    n = size if i + 1 == total else min(size, left)      # the last part takes all there is
+                    if fifo.samples < n:
+                        if not last:
+                            return
+                        n = fifo.samples
+                    fr = fifo.read(n)
+                    fr.pts, fr.sample_rate, fr.time_base = sent, rate, Fraction(1, rate)
+                    for pk in enc.encode(fr):
+                        out.mux(pk)
+                    sent += n
+                    left = max(0, left - n)
+                    done += 1
+                    if done % 200 == 0:
+                        progress(min(1.0, (i + min(1.0, sent / max(1, lengths[i]))) / total), i)
+
+            for frame in inp.decode(a):
+                frame.pts = None
+                for fr in res.resample(frame):
+                    fr.pts = None
+                    fifo.write(fr)
+                drain()
+            for fr in res.resample(None):
+                fr.pts = None
+                fifo.write(fr)
+            drain(True)
+            close_part(i)
+            out = None
+        finally:
+            if out is not None:                               # stopped by an error: let go of the file
+                try:
+                    out.close()
+                except Exception:
+                    pass
+    progress(1.0, total)
+    return [str(o) for o in outs[:i + 1]]
+
+
 def _flac_length(path, samples):
     """A FLAC part keeps the original's STREAMINFO block, which says how long the whole book is:
     put this part's own length in it (and clear the checksum, which was the whole book's)."""
@@ -243,7 +361,8 @@ def start(body, data_dir):
     out_dir = Path(str(body.get("out_dir") or _default_out(info, data_dir)))
     if not out_dir.is_dir():
         return {"ok": False, "msg": "That folder for the parts isn't there."}
-    outs = part_names(info["path"], len(cuts), out_dir)
+    fmt = out_format(body)
+    outs = part_names(info["path"], len(cuts), out_dir, fmt)
     first = first_track(body)
     src = Path(info["path"]).resolve()
     if any(o.resolve() == src for o in outs):
@@ -252,8 +371,10 @@ def start(body, data_dir):
     if there and not body.get("replace"):
         return {"ok": False, "exists": there, "msg": f"{len(there)} of these parts are already in that folder."}
     free = shutil.disk_usage(out_dir).free
-    if free < info["size"] * 1.05 + 50 * 2**20:
-        return {"ok": False, "msg": f"That drive has {free / 2**30:.1f} GB free; the parts need about {info['size'] / 2**30:.1f} GB."}
+    need = {"same": info["size"], "mp3": info["duration"] * KBPS * 125, "m4a": info["duration"] * KBPS * 125}.get(
+        fmt, info["duration"] * info["rate"] * min(2, info["channels"]) * 2)
+    if free < need * 1.05 + 50 * 2**20:
+        return {"ok": False, "msg": f"That drive has {free / 2**30:.1f} GB free; the parts need about {need / 2**30:.1f} GB."}
     with _lock:
         if _job.get("state") == "running":
             return {"ok": False, "msg": "A split is already running - this one can start when it's done."}
@@ -266,7 +387,7 @@ def start(body, data_dir):
 
     def go():
         try:
-            files = split(info["path"], cuts, outs, say, first)
+            files = split(info["path"], cuts, outs, say, first) if fmt == "same" else convert(info["path"], cuts, outs, fmt, say, first)
             _job.update(state="done", next_track=first + len(files),
                         files=[{"name": Path(f).name, "length": clock(e - s), "track": first + k}
                                for k, (f, (s, e)) in enumerate(zip(files, cuts))])
@@ -296,7 +417,7 @@ def handle(body, data_dir):
         if isinstance(cuts, str):
             return {"ok": False, "msg": cuts}
         out_dir = str(body.get("out_dir") or _default_out(info, data_dir))
-        names, first = part_names(info["path"], len(cuts), out_dir), first_track(body)
+        names, first = part_names(info["path"], len(cuts), out_dir, out_format(body)), first_track(body)
         return {"ok": True, "folder": out_dir, "parts": [{"name": n.name, "start": clock(s), "end": clock(e), "length": clock(e - s),
                                                          "track": first + k, "exists": n.exists()}
                                                         for k, (n, (s, e)) in enumerate(zip(names, cuts))]}
